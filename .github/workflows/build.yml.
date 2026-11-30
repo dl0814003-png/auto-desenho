@@ -1,0 +1,323 @@
+name: Gerar APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Criar projeto
+        run: |
+          mkdir -p proj && cd proj
+          cat > settings.gradle.kts <<'EOF_0'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "AutoDesenho"
+          include(":app")
+          EOF_0
+          cat > build.gradle.kts <<'EOF_1'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF_1
+          mkdir -p app
+          cat > app/build.gradle.kts <<'EOF_2'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.autodesenho"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.autodesenho"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF_2
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF_3'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="Auto Desenho" android:theme="@android:style/Theme.Material.Light">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".DrawService"
+                      android:exported="true"
+                      android:label="Auto Desenho"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService"/>
+                      </intent-filter>
+                      <meta-data android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_config"/>
+                  </service>
+              </application>
+          </manifest>
+          EOF_3
+          mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/accessibility_config.xml <<'EOF_4'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeAllMask"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canPerformGestures="true"
+              android:description="@string/desc"
+              android:notificationTimeout="100"/>
+          EOF_4
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/strings.xml <<'EOF_5'
+          <resources>
+              <string name="desc">Simula toques na tela para desenhar a imagem escolhida.</string>
+          </resources>
+          EOF_5
+          mkdir -p app/src/main/java/com/autodesenho
+          cat > app/src/main/java/com/autodesenho/Tracer.kt <<'EOF_6'
+          package com.autodesenho
+
+          import android.graphics.Bitmap
+          import kotlin.math.abs
+
+          object Shared {
+              @Volatile var bitmap: Bitmap? = null
+              @Volatile var threshold = 90   // menor = mais linhas
+          }
+
+          /** Converte a imagem em lista de tracos (cada traco = lista de pontos x,y em pixels da imagem). */
+          object Tracer {
+              fun strokes(src: Bitmap, threshold: Int): List<List<IntArray>> {
+                  val w = src.width
+                  val h = src.height
+                  val px = IntArray(w * h)
+                  src.getPixels(px, 0, w, 0, 0, w, h)
+                  val g = IntArray(w * h) { i ->
+                      val c = px[i]
+                      val a = (c ushr 24) and 255
+                      val lum = (((c shr 16) and 255) * 299 + ((c shr 8) and 255) * 587 + (c and 255) * 114) / 1000
+                      if (a < 40) 255 else lum
+                  }
+                  val edge = BooleanArray(w * h)
+                  for (y in 1 until h - 1) for (x in 1 until w - 1) {
+                      val i = y * w + x
+                      val gx = -g[i - w - 1] + g[i - w + 1] - 2 * g[i - 1] + 2 * g[i + 1] - g[i + w - 1] + g[i + w + 1]
+                      val gy = -g[i - w - 1] - 2 * g[i - w] - g[i - w + 1] + g[i + w - 1] + 2 * g[i + w] + g[i + w + 1]
+                      edge[i] = (abs(gx) + abs(gy)) / 4 > threshold
+                  }
+                  val visited = BooleanArray(w * h)
+                  val out = ArrayList<List<IntArray>>()
+                  val dx = intArrayOf(1, 1, 0, -1, -1, -1, 0, 1)
+                  val dy = intArrayOf(0, 1, 1, 1, 0, -1, -1, -1)
+                  for (y in 1 until h - 1) for (x in 1 until w - 1) {
+                      if (!edge[y * w + x] || visited[y * w + x]) continue
+                      val path = ArrayList<IntArray>()
+                      var cx = x; var cy = y
+                      visited[cy * w + cx] = true
+                      path.add(intArrayOf(cx, cy))
+                      while (true) {
+                          var moved = false
+                          for (k in 0 until 8) {
+                              val nx = cx + dx[k]; val ny = cy + dy[k]
+                              if (nx < 1 || ny < 1 || nx >= w - 1 || ny >= h - 1) continue
+                              val j = ny * w + nx
+                              if (edge[j] && !visited[j]) {
+                                  visited[j] = true
+                                  cx = nx; cy = ny
+                                  path.add(intArrayOf(cx, cy))
+                                  moved = true
+                                  break
+                              }
+                          }
+                          if (!moved) break
+                      }
+                      if (path.size >= 4) out.add(path)
+                  }
+                  return out
+              }
+          }
+          EOF_6
+          mkdir -p app/src/main/java/com/autodesenho
+          cat > app/src/main/java/com/autodesenho/DrawService.kt <<'EOF_7'
+          package com.autodesenho
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.graphics.Color
+          import android.graphics.Path
+          import android.graphics.PixelFormat
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.widget.Button
+          import android.widget.Toast
+
+          class DrawService : AccessibilityService() {
+              private val main = Handler(Looper.getMainLooper())
+              private var button: Button? = null
+              @Volatile private var drawing = false
+              @Volatile private var stopFlag = false
+
+              override fun onServiceConnected() {
+                  val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  val b = Button(this).apply {
+                      text = "▶ DESENHAR"
+                      setBackgroundColor(Color.parseColor("#CC1B7F3B"))
+                      setTextColor(Color.WHITE)
+                      setOnClickListener { if (drawing) stopDrawing() else startDrawing() }
+                  }
+                  val lp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  ).apply { gravity = Gravity.TOP or Gravity.END; y = 150 }
+                  wm.addView(b, lp)
+                  button = b
+              }
+
+              private fun startDrawing() {
+                  val bmp = Shared.bitmap
+                  if (bmp == null) {
+                      Toast.makeText(this, "Escolha uma imagem no app primeiro", Toast.LENGTH_LONG).show()
+                      return
+                  }
+                  drawing = true
+                  stopFlag = false
+                  button?.apply { text = "■ PARAR"; setBackgroundColor(Color.parseColor("#CCB3261E")) }
+                  Thread {
+                      val strokes = Tracer.strokes(bmp, Shared.threshold)
+                      val dm = resources.displayMetrics
+                      val scale = minOf(dm.widthPixels * 0.9f / bmp.width, dm.heightPixels * 0.8f / bmp.height)
+                      val offX = (dm.widthPixels - bmp.width * scale) / 2f
+                      val offY = (dm.heightPixels - bmp.height * scale) / 2f
+                      main.post { drawNext(strokes, 0, scale, offX, offY) }
+                  }.start()
+              }
+
+              private fun stopDrawing() {
+                  stopFlag = true
+                  finish()
+              }
+
+              private fun finish() {
+                  drawing = false
+                  button?.apply { text = "▶ DESENHAR"; setBackgroundColor(Color.parseColor("#CC1B7F3B")) }
+              }
+
+              private fun drawNext(s: List<List<IntArray>>, i: Int, sc: Float, ox: Float, oy: Float) {
+                  if (stopFlag || i >= s.size) { finish(); return }
+                  val pts = s[i]
+                  val p = Path()
+                  p.moveTo(ox + pts[0][0] * sc, oy + pts[0][1] * sc)
+                  var k = 1
+                  while (k < pts.size) {
+                      p.lineTo(ox + pts[k][0] * sc, oy + pts[k][1] * sc)
+                      k += 2
+                  }
+                  val last = pts.last()
+                  p.lineTo(ox + last[0] * sc, oy + last[1] * sc)
+                  val dur = (pts.size * 4L).coerceIn(30L, 5000L)
+                  val g = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(p, 0, dur)).build()
+                  val ok = dispatchGesture(g, object : GestureResultCallback() {
+                      override fun onCompleted(d: GestureDescription?) = drawNext(s, i + 1, sc, ox, oy)
+                      override fun onCancelled(d: GestureDescription?) = drawNext(s, i + 1, sc, ox, oy)
+                  }, null)
+                  if (!ok) finish()
+              }
+
+              override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+              override fun onInterrupt() { stopFlag = true; finish() }
+              override fun onDestroy() {
+                  (getSystemService(WINDOW_SERVICE) as WindowManager).let { wm -> button?.let { wm.removeView(it) } }
+                  super.onDestroy()
+              }
+          }
+          EOF_7
+          mkdir -p app/src/main/java/com/autodesenho
+          cat > app/src/main/java/com/autodesenho/MainActivity.kt <<'EOF_8'
+          package com.autodesenho
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.widget.*
+
+          class MainActivity : Activity() {
+              private val PICK = 1
+              private lateinit var info: TextView
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48) }
+                  info = TextView(this).apply {
+                      text = "1) Ative 'Auto Desenho' em Acessibilidade\n2) Escolha a imagem\n3) Abra o Ibis Paint/jogo, selecione o pincel preto e toque em ▶ DESENHAR (botão flutuante). ■ PARAR interrompe."
+                  }
+                  val b1 = Button(this).apply { text = "Ativar acessibilidade"
+                      setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+                  val b2 = Button(this).apply { text = "Escolher imagem"
+                      setOnClickListener {
+                          startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, PICK)
+                      } }
+                  val sb = SeekBar(this).apply { max = 200; progress = 90
+                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { Shared.threshold = maxOf(10, p) }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) {}
+                      }) }
+                  l.addView(info); l.addView(b1); l.addView(b2)
+                  l.addView(TextView(this).apply { text = "Detalhe das linhas (esquerda = mais linhas)" })
+                  l.addView(sb)
+                  setContentView(l)
+              }
+
+              override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
+                  super.onActivityResult(rc, res, data)
+                  val uri = data?.data ?: return
+                  if (rc != PICK || res != RESULT_OK) return
+                  val raw = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it) } ?: return
+                  val s = 220f / maxOf(raw.width, raw.height)
+                  Shared.bitmap = Bitmap.createScaledBitmap(raw, (raw.width * s).toInt().coerceAtLeast(10), (raw.height * s).toInt().coerceAtLeast(10), true)
+                  Toast.makeText(this, "Imagem carregada!", Toast.LENGTH_SHORT).show()
+              }
+          }
+          EOF_8
+      - name: Compilar
+        working-directory: proj
+        run: gradle assembleDebug --no-daemon
+      - name: Publicar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "apk-${{ github.run_number }}" proj/app/build/outputs/apk/debug/app-debug.apk --title "Auto Desenho APK ${{ github.run_number }}" --notes "APK pronto" --repo "${{ github.repository }}"
