@@ -447,4 +447,217 @@ jobs:
                       cy = t.y[t.y.size - 1]
                   }
                   return out
-          
+              }
+          }
+          EOF_6
+          mkdir -p app/src/main/java/com/autodesenho
+          cat > app/src/main/java/com/autodesenho/DrawService.kt <<'EOF_7'
+          package com.autodesenho
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.graphics.Color
+          import android.graphics.Path
+          import android.graphics.PixelFormat
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.widget.Button
+          import android.widget.Toast
+          import kotlin.math.sqrt
+
+          class DrawService : AccessibilityService() {
+              private val main = Handler(Looper.getMainLooper())
+              private var button: Button? = null
+              @Volatile private var drawing = false
+              @Volatile private var stopFlag = false
+
+              override fun onServiceConnected() {
+                  val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  val b = Button(this).apply {
+                      text = "▶ DESENHAR"
+                      setBackgroundColor(Color.parseColor("#CC1B7F3B"))
+                      setTextColor(Color.WHITE)
+                      setOnClickListener { if (drawing) stopDrawing() else startDrawing() }
+                  }
+                  val lp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  ).apply { gravity = Gravity.TOP or Gravity.END; y = 150 }
+                  wm.addView(b, lp)
+                  button = b
+              }
+
+              private fun startDrawing() {
+                  val bmp = Shared.bitmap
+                  if (bmp == null) {
+                      Toast.makeText(this, "Escolha uma imagem no app primeiro", Toast.LENGTH_LONG).show()
+                      return
+                  }
+                  drawing = true
+                  stopFlag = false
+                  button?.apply { text = "■ PARAR"; setBackgroundColor(Color.parseColor("#CCB3261E")) }
+                  Thread {
+                      val strokes = Tracer.strokes(bmp, Shared.sensitivity, Shared.photoMode)
+                      if (strokes.isEmpty()) {
+                          main.post {
+                              Toast.makeText(this, "Nao achei linhas na imagem", Toast.LENGTH_LONG).show()
+                              finish()
+                          }
+                          return@Thread
+                      }
+                      var minX = Float.MAX_VALUE
+                      var minY = Float.MAX_VALUE
+                      var maxX = -Float.MAX_VALUE
+                      var maxY = -Float.MAX_VALUE
+                      for (s in strokes) {
+                          for (v in s.x) { if (v < minX) minX = v; if (v > maxX) maxX = v }
+                          for (v in s.y) { if (v < minY) minY = v; if (v > maxY) maxY = v }
+                      }
+                      val bw = maxOf(1f, maxX - minX)
+                      val bh = maxOf(1f, maxY - minY)
+                      val dm = resources.displayMetrics
+                      val sc = minOf(dm.widthPixels * 0.92f / bw, dm.heightPixels * 0.78f / bh)
+                      val ox = dm.widthPixels / 2f - (minX + maxX) / 2f * sc
+                      val oy = dm.heightPixels / 2f - (minY + maxY) / 2f * sc
+                      main.post { drawNext(strokes, 0, sc, ox, oy) }
+                  }.start()
+              }
+
+              private fun stopDrawing() {
+                  stopFlag = true
+                  finish()
+              }
+
+              private fun finish() {
+                  drawing = false
+                  button?.apply { text = "▶ DESENHAR"; setBackgroundColor(Color.parseColor("#CC1B7F3B")) }
+              }
+
+              private fun drawNext(s: List<Stroke>, i: Int, sc: Float, ox: Float, oy: Float) {
+                  if (stopFlag || i >= s.size) { finish(); return }
+                  val st = s[i]
+                  val n = st.x.size
+                  val p = Path()
+                  p.moveTo(ox + st.x[0] * sc, oy + st.y[0] * sc)
+                  var len = 0f
+                  for (k in 1 until n) {
+                      val dx = (st.x[k] - st.x[k - 1]) * sc
+                      val dy = (st.y[k] - st.y[k - 1]) * sc
+                      len += sqrt(dx * dx + dy * dy)
+                  }
+                  if (n == 2) {
+                      p.lineTo(ox + st.x[1] * sc, oy + st.y[1] * sc)
+                  } else {
+                      for (k in 1 until n - 1) {
+                          val mx = (st.x[k] + st.x[k + 1]) / 2f
+                          val my = (st.y[k] + st.y[k + 1]) / 2f
+                          p.quadTo(ox + st.x[k] * sc, oy + st.y[k] * sc, ox + mx * sc, oy + my * sc)
+                      }
+                      p.lineTo(ox + st.x[n - 1] * sc, oy + st.y[n - 1] * sc)
+                  }
+                  val dur = (len / 0.7f).toLong().coerceIn(30L, 20000L)
+                  val g = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(p, 0, dur)).build()
+                  val ok = dispatchGesture(g, object : GestureResultCallback() {
+                      override fun onCompleted(d: GestureDescription?) = drawNext(s, i + 1, sc, ox, oy)
+                      override fun onCancelled(d: GestureDescription?) = drawNext(s, i + 1, sc, ox, oy)
+                  }, null)
+                  if (!ok) finish()
+              }
+
+              override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+              override fun onInterrupt() { stopFlag = true; finish() }
+              override fun onDestroy() {
+                  (getSystemService(WINDOW_SERVICE) as WindowManager).let { wm -> button?.let { wm.removeView(it) } }
+                  super.onDestroy()
+              }
+          }
+          EOF_7
+          mkdir -p app/src/main/java/com/autodesenho
+          cat > app/src/main/java/com/autodesenho/MainActivity.kt <<'EOF_8'
+          package com.autodesenho
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.widget.*
+
+          class MainActivity : Activity() {
+              private val PICK = 1
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48) }
+                  val info = TextView(this).apply {
+                      text = "1) Ative 'Auto Desenho' em Acessibilidade\n2) Escolha a imagem\n3) Abra o Ibis Paint/jogo, selecione o pincel preto e toque em ▶ DESENHAR (botão flutuante). ■ PARAR interrompe."
+                  }
+                  val b1 = Button(this).apply {
+                      text = "Ativar acessibilidade"
+                      setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                  }
+                  val b2 = Button(this).apply {
+                      text = "Escolher imagem"
+                      setOnClickListener {
+                          startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, PICK)
+                      }
+                  }
+                  val cb = CheckBox(this).apply {
+                      text = "Modo foto (detectar bordas). Desmarcado = desenho de linhas"
+                      setOnCheckedChangeListener { _, c -> Shared.photoMode = c }
+                  }
+                  val sb = SeekBar(this).apply {
+                      max = 200
+                      progress = 100
+                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { Shared.sensitivity = p }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) {}
+                      })
+                  }
+                  l.addView(info)
+                  l.addView(b1)
+                  l.addView(b2)
+                  l.addView(cb)
+                  l.addView(TextView(this).apply { text = "Sensibilidade (direita = mais linhas)" })
+                  l.addView(sb)
+                  setContentView(l)
+              }
+
+              override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
+                  super.onActivityResult(rc, res, data)
+                  val uri = data?.data ?: return
+                  if (rc != PICK || res != RESULT_OK) return
+                  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                  contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+                  var ss = 1
+                  while (maxOf(bounds.outWidth, bounds.outHeight) / ss > 1400) ss *= 2
+                  val opts = BitmapFactory.Options().apply { inSampleSize = ss }
+                  val raw = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, opts) } ?: return
+                  val s = 600f / maxOf(raw.width, raw.height)
+                  Shared.bitmap = Bitmap.createScaledBitmap(
+                      raw,
+                      (raw.width * s).toInt().coerceAtLeast(10),
+                      (raw.height * s).toInt().coerceAtLeast(10),
+                      true
+                  )
+                  Toast.makeText(this, "Imagem carregada!", Toast.LENGTH_SHORT).show()
+              }
+          }
+          EOF_8
+      - name: Compilar
+        working-directory: proj
+        run: gradle assembleDebug --no-daemon
+      - name: Publicar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "apk-${{ github.run_number }}" proj/app/build/outputs/apk/debug/app-debug.apk --title "Auto Desenho APK ${{ github.run_number }}" --notes "APK pronto" --repo "${{ github.repository }}"
