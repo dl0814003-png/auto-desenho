@@ -11,6 +11,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -60,7 +61,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'EOF_3'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application android:label="Auto Desenho" android:theme="@android:style/Theme.Material.Light">
+              <application android:icon="@drawable/ic_launcher" android:label="Auto Desenho" android:theme="@android:style/Theme.Material.Light">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
@@ -97,8 +98,33 @@ jobs:
               <string name="desc">Simula toques na tela para desenhar a imagem escolhida.</string>
           </resources>
           EOF_5
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_6'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#1B7F3B"
+                  android:pathData="M24,0 H84 A24,24 0 0 1 108,24 V84 A24,24 0 0 1 84,108 H24 A24,24 0 0 1 0,84 V24 A24,24 0 0 1 24,0 Z"/>
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M30,78 L36,60 L72,24 L84,36 L48,72 Z"/>
+              <path
+                  android:fillColor="#111111"
+                  android:pathData="M30,78 L34,67 L41,74 Z"/>
+              <path
+                  android:fillColor="#00000000"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeWidth="3"
+                  android:strokeLineCap="round"
+                  android:pathData="M28,90 Q42,82 56,90 T84,90"/>
+          </vector>
+          EOF_6
           mkdir -p app/src/main/java/com/autodesenho
-          cat > app/src/main/java/com/autodesenho/Tracer.kt <<'EOF_6'
+          cat > app/src/main/java/com/autodesenho/Tracer.kt <<'EOF_7'
           package com.autodesenho
 
           import android.graphics.Bitmap
@@ -110,6 +136,8 @@ jobs:
               @Volatile var bitmap: Bitmap? = null
               @Volatile var sensitivity = 100
               @Volatile var photoMode = false
+              @Volatile var quality = 1     // 0 = rapido, 1 = normal, 2 = alta
+              @Volatile var pause = 150     // ms entre tracos (maior = mais seguro contra zoom)
               @Volatile var speed = 0.28f   // pixels por milissegundo (menor = mais lento)
           }
 
@@ -123,7 +151,7 @@ jobs:
               private val DX = intArrayOf(1, 0, -1, 0, 1, -1, -1, 1)
               private val DY = intArrayOf(0, 1, 0, -1, 1, 1, -1, -1)
 
-              fun strokes(src: Bitmap, sens: Int, photo: Boolean): List<Stroke> {
+              fun strokes(src: Bitmap, sens: Int, photo: Boolean, eps: Float = 0.8f, minLen: Int = 4): List<Stroke> {
                   val w = src.width
                   val h = src.height
                   val px = IntArray(w * h)
@@ -155,15 +183,18 @@ jobs:
                   thin(line, w, h)
 
                   val all = ArrayList<Stroke>()
-                  all.addAll(trace(line, w, h))
+                  all.addAll(trace(line, w, h, eps, minLen))
                   all.addAll(fills(region, w, h))
                   return order(all)
               }
 
               /** Acha manchas pretas grossas (pupilas etc). Retorna mapa com id da mancha (0 = nenhuma). */
               private fun blobRegions(orig: BooleanArray, w: Int, h: Int): IntArray {
+                  val ratio = maxOf(w, h) / 600f
+                  val iters = (3f * ratio + 0.5f).toInt().coerceAtLeast(2)
+                  val minBlob = (40f * ratio * ratio).toInt().coerceAtLeast(20)
                   var cur = orig.copyOf()
-                  repeat(3) {
+                  repeat(iters) {
                       val nxt = BooleanArray(w * h)
                       for (y in 1 until h - 1) for (x in 1 until w - 1) {
                           val i = y * w + x
@@ -198,7 +229,7 @@ jobs:
                               if (cur[j] && lab[j] == 0) { lab[j] = -1; stack[sp++] = j }
                           }
                       }
-                      if (members.size >= 40) {
+                      if (members.size >= minBlob) {
                           next++
                           for (i in members) lab[i] = next
                       } else {
@@ -206,7 +237,7 @@ jobs:
                       }
                   }
                   for (i in lab.indices) if (lab[i] < 0) lab[i] = 0
-                  repeat(3) {
+                  repeat(iters) {
                       val prev = lab.copyOf()
                       for (y in 1 until h - 1) for (x in 1 until w - 1) {
                           val i = y * w + x
@@ -299,7 +330,7 @@ jobs:
               }
 
               /** Segue o esqueleto formando tracos longos e continuos. */
-              private fun trace(m: BooleanArray, w: Int, h: Int): List<Stroke> {
+              private fun trace(m: BooleanArray, w: Int, h: Int, eps: Float, minLen: Int): List<Stroke> {
                   val vis = BooleanArray(w * h)
                   val paths = ArrayList<IntArray>()
 
@@ -361,7 +392,7 @@ jobs:
                           val p = ArrayList<Int>()
                           p.add(i)
                           p.addAll(walk(i))
-                          if (p.size >= 4) paths.add(p.toIntArray())
+                          if (p.size >= minLen) paths.add(p.toIntArray())
                       }
                   }
                   for (i in 0 until w * h) {
@@ -373,7 +404,7 @@ jobs:
                           p.addAll(b.reversed())
                           p.add(i)
                           p.addAll(f)
-                          if (p.size >= 4) paths.add(p.toIntArray())
+                          if (p.size >= minLen) paths.add(p.toIntArray())
                       }
                   }
 
@@ -381,7 +412,7 @@ jobs:
                   for (p in paths) {
                       val xs = FloatArray(p.size) { (p[it] % w).toFloat() }
                       val ys = FloatArray(p.size) { (p[it] / w).toFloat() }
-                      val keep = rdp(xs, ys, 0.8f)
+                      val keep = rdp(xs, ys, eps)
                       out.add(Stroke(FloatArray(keep.size) { xs[keep[it]] }, FloatArray(keep.size) { ys[keep[it]] }))
                   }
                   return out
@@ -450,14 +481,15 @@ jobs:
                   return out
               }
           }
-          EOF_6
+          EOF_7
           mkdir -p app/src/main/java/com/autodesenho
-          cat > app/src/main/java/com/autodesenho/DrawService.kt <<'EOF_7'
+          cat > app/src/main/java/com/autodesenho/DrawService.kt <<'EOF_8'
           package com.autodesenho
 
           import android.accessibilityservice.AccessibilityService
           import android.accessibilityservice.GestureDescription
           import android.content.Context
+          import android.graphics.Bitmap
           import android.graphics.Canvas
           import android.graphics.Color
           import android.graphics.Paint
@@ -539,6 +571,7 @@ jobs:
               private var area: RectF? = null
               @Volatile private var drawing = false
               @Volatile private var stopFlag = false
+              @Volatile private var fails = 0
 
               override fun onServiceConnected() {
                   val wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -607,6 +640,7 @@ jobs:
                   }
                   drawing = true
                   stopFlag = false
+                  fails = 0
                   drawBtn?.apply { text = "■ PARAR"; setBackgroundColor(Color.parseColor("#CCB3261E")) }
                   val dm = resources.displayMetrics
                   val target = area ?: RectF(
@@ -614,7 +648,18 @@ jobs:
                       dm.widthPixels * 0.96f, dm.heightPixels * 0.89f
                   )
                   Thread {
-                      val strokes = Tracer.strokes(bmp, Shared.sensitivity, Shared.photoMode)
+                      val q = Shared.quality
+                      val maxSide = when (q) { 0 -> 450; 1 -> 600; else -> 900 }
+                      val eps = when (q) { 0 -> 1.1f; 1 -> 0.8f; else -> 0.6f }
+                      val minLen = when (q) { 0 -> 7; 1 -> 4; else -> 3 }
+                      val k = maxSide.toFloat() / maxOf(bmp.width, bmp.height)
+                      val work = Bitmap.createScaledBitmap(
+                          bmp,
+                          (bmp.width * k).toInt().coerceAtLeast(10),
+                          (bmp.height * k).toInt().coerceAtLeast(10),
+                          true
+                      )
+                      val strokes = Tracer.strokes(work, Shared.sensitivity, Shared.photoMode, eps, minLen)
                       if (strokes.isEmpty()) {
                           main.post {
                               Toast.makeText(this, "Nao achei linhas na imagem", Toast.LENGTH_LONG).show()
@@ -635,7 +680,10 @@ jobs:
                       val sc = minOf(target.width() * 0.96f / bw, target.height() * 0.96f / bh)
                       val ox = target.centerX() - (minX + maxX) / 2f * sc
                       val oy = target.centerY() - (minY + maxY) / 2f * sc
-                      main.post { drawNext(strokes, 0, sc, ox, oy) }
+                      main.post {
+                          Toast.makeText(this, "Tire o dedo da tela! Comecando em 2 segundos...", Toast.LENGTH_SHORT).show()
+                      }
+                      main.postDelayed({ drawNext(strokes, 0, sc, ox, oy) }, 2000)
                   }.start()
               }
 
@@ -676,8 +724,22 @@ jobs:
                       .addStroke(GestureDescription.StrokeDescription(p, 0, dur)).build()
                   val next = Runnable { drawNext(s, i + 1, sc, ox, oy) }
                   val ok = dispatchGesture(g, object : GestureResultCallback() {
-                      override fun onCompleted(d: GestureDescription?) { main.postDelayed(next, 40) }
-                      override fun onCancelled(d: GestureDescription?) { main.postDelayed(next, 40) }
+                      override fun onCompleted(d: GestureDescription?) {
+                          fails = 0
+                          main.postDelayed(next, Shared.pause.toLong())
+                      }
+                      override fun onCancelled(d: GestureDescription?) {
+                          fails++
+                          if (fails >= 4) {
+                              main.post {
+                                  Toast.makeText(this@DrawService, "O jogo esta cancelando os toques. Aumente a pausa entre tracos.", Toast.LENGTH_LONG).show()
+                                  stopFlag = true
+                                  finish()
+                              }
+                          } else {
+                              main.postDelayed(next, maxOf(Shared.pause * 3L, 400L))
+                          }
+                      }
                   }, null)
                   if (!ok) finish()
               }
@@ -691,9 +753,9 @@ jobs:
                   super.onDestroy()
               }
           }
-          EOF_7
+          EOF_8
           mkdir -p app/src/main/java/com/autodesenho
-          cat > app/src/main/java/com/autodesenho/MainActivity.kt <<'EOF_8'
+          cat > app/src/main/java/com/autodesenho/MainActivity.kt <<'EOF_9'
           package com.autodesenho
 
           import android.app.Activity
@@ -745,14 +807,36 @@ jobs:
                           override fun onStopTrackingTouch(s: SeekBar?) {}
                       })
                   }
+                  val ps = SeekBar(this).apply {
+                      max = 100
+                      progress = 20
+                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { Shared.pause = 40 + (p * 5.6f).toInt() }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) {}
+                      })
+                  }
+                  val rg = RadioGroup(this).apply {
+                      orientation = RadioGroup.VERTICAL
+                      val nomes = listOf("Rápido (menos detalhes)", "Normal", "Alta (mais detalhes, mais demorado)")
+                      for (i in nomes.indices) {
+                          addView(RadioButton(this@MainActivity).apply { id = 100 + i; text = nomes[i] })
+                      }
+                      check(101)
+                      setOnCheckedChangeListener { _, id -> Shared.quality = id - 100 }
+                  }
                   l.addView(info)
                   l.addView(b1)
                   l.addView(b2)
                   l.addView(cb)
                   l.addView(TextView(this).apply { text = "Sensibilidade (direita = mais linhas)" })
+                  l.addView(TextView(this).apply { text = "Qualidade do desenho" })
+                  l.addView(rg)
                   l.addView(sb)
                   l.addView(TextView(this).apply { text = "Velocidade (esquerda = mais lento, melhor para jogos)" })
                   l.addView(sp)
+                  l.addView(TextView(this).apply { text = "Pausa entre tracos (direita = mais segura contra zoom/bug)" })
+                  l.addView(ps)
                   setContentView(l)
               }
 
@@ -766,7 +850,7 @@ jobs:
                   while (maxOf(bounds.outWidth, bounds.outHeight) / ss > 1400) ss *= 2
                   val opts = BitmapFactory.Options().apply { inSampleSize = ss }
                   val raw = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, opts) } ?: return
-                  val s = 600f / maxOf(raw.width, raw.height)
+                  val s = 900f / maxOf(raw.width, raw.height)
                   Shared.bitmap = Bitmap.createScaledBitmap(
                       raw,
                       (raw.width * s).toInt().coerceAtLeast(10),
@@ -776,7 +860,22 @@ jobs:
                   Toast.makeText(this, "Imagem carregada!", Toast.LENGTH_SHORT).show()
               }
           }
-          EOF_8
+          EOF_9
+      - name: Icone personalizado
+        run: |
+          for f in icone.png icone.jpg icone.jpeg; do
+            if [ -f "$f" ]; then
+              rm -f proj/app/src/main/res/drawable/ic_launcher.xml
+              mkdir -p proj/app/src/main/res/drawable-nodpi
+              if command -v convert >/dev/null 2>&1; then
+                convert "$f[0]" -resize 512x512 proj/app/src/main/res/drawable-nodpi/ic_launcher.png
+              else
+                cp "$f" "proj/app/src/main/res/drawable-nodpi/ic_launcher.png"
+              fi
+              echo "Icone personalizado: $f"
+              break
+            fi
+          done
       - name: Compilar
         working-directory: proj
         run: gradle assembleDebug --no-daemon
