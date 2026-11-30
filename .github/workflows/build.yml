@@ -110,6 +110,7 @@ jobs:
               @Volatile var bitmap: Bitmap? = null
               @Volatile var sensitivity = 100
               @Volatile var photoMode = false
+              @Volatile var speed = 0.28f   // pixels por milissegundo (menor = mais lento)
           }
 
           class Stroke(val x: FloatArray, val y: FloatArray)
@@ -456,31 +457,107 @@ jobs:
 
           import android.accessibilityservice.AccessibilityService
           import android.accessibilityservice.GestureDescription
+          import android.content.Context
+          import android.graphics.Canvas
           import android.graphics.Color
+          import android.graphics.Paint
           import android.graphics.Path
           import android.graphics.PixelFormat
+          import android.graphics.RectF
           import android.os.Handler
           import android.os.Looper
           import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.View
           import android.view.WindowManager
           import android.view.accessibility.AccessibilityEvent
           import android.widget.Button
+          import android.widget.LinearLayout
           import android.widget.Toast
           import kotlin.math.sqrt
 
+          /** Tela transparente onde o usuario arrasta o dedo para marcar a area de desenho. */
+          class AreaView(ctx: Context, private val done: (RectF?) -> Unit) : View(ctx) {
+              private var sx = 0f
+              private var sy = 0f
+              private var cx = 0f
+              private var cy = 0f
+              private var rsx = 0f
+              private var rsy = 0f
+              private var rcx = 0f
+              private var rcy = 0f
+              private var active = false
+              private val fill = Paint().apply { color = Color.parseColor("#331B7F3B") }
+              private val line = Paint().apply {
+                  color = Color.parseColor("#FF1B7F3B"); style = Paint.Style.STROKE; strokeWidth = 6f
+              }
+              private val txt = Paint().apply {
+                  color = Color.WHITE; textSize = 44f; textAlign = Paint.Align.CENTER; isAntiAlias = true
+                  setShadowLayer(8f, 0f, 0f, Color.BLACK)
+              }
+
+              init { setBackgroundColor(Color.parseColor("#22000000")) }
+
+              override fun onDraw(c: Canvas) {
+                  if (!active) {
+                      c.drawText("Arraste o dedo do canto de cima-esquerda", width / 2f, height / 2f - 30f, txt)
+                      c.drawText("ate o canto de baixo-direita do quadro de desenho", width / 2f, height / 2f + 30f, txt)
+                  } else {
+                      val r = RectF(minOf(sx, cx), minOf(sy, cy), maxOf(sx, cx), maxOf(sy, cy))
+                      c.drawRect(r, fill)
+                      c.drawRect(r, line)
+                  }
+              }
+
+              override fun onTouchEvent(e: MotionEvent): Boolean {
+                  when (e.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> {
+                          sx = e.x; sy = e.y; cx = sx; cy = sy
+                          rsx = e.rawX; rsy = e.rawY; rcx = rsx; rcy = rsy
+                          active = true
+                          invalidate()
+                      }
+                      MotionEvent.ACTION_MOVE -> {
+                          cx = e.x; cy = e.y; rcx = e.rawX; rcy = e.rawY
+                          invalidate()
+                      }
+                      MotionEvent.ACTION_UP -> {
+                          val r = RectF(minOf(rsx, rcx), minOf(rsy, rcy), maxOf(rsx, rcx), maxOf(rsy, rcy))
+                          done(if (r.width() > 150f && r.height() > 150f) r else null)
+                      }
+                      MotionEvent.ACTION_CANCEL -> done(null)
+                  }
+                  return true
+              }
+          }
+
           class DrawService : AccessibilityService() {
               private val main = Handler(Looper.getMainLooper())
-              private var button: Button? = null
+              private var drawBtn: Button? = null
+              private var panel: LinearLayout? = null
+              private var areaView: View? = null
+              private var area: RectF? = null
               @Volatile private var drawing = false
               @Volatile private var stopFlag = false
 
               override fun onServiceConnected() {
                   val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  val areaBtn = Button(this).apply {
+                      text = "▭ ÁREA"
+                      setBackgroundColor(Color.parseColor("#CC1F5FA8"))
+                      setTextColor(Color.WHITE)
+                      setOnClickListener { if (!drawing) pickArea() }
+                  }
                   val b = Button(this).apply {
                       text = "▶ DESENHAR"
                       setBackgroundColor(Color.parseColor("#CC1B7F3B"))
                       setTextColor(Color.WHITE)
                       setOnClickListener { if (drawing) stopDrawing() else startDrawing() }
+                  }
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      addView(areaBtn)
+                      addView(b)
                   }
                   val lp = WindowManager.LayoutParams(
                       WindowManager.LayoutParams.WRAP_CONTENT,
@@ -489,8 +566,37 @@ jobs:
                       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                       PixelFormat.TRANSLUCENT
                   ).apply { gravity = Gravity.TOP or Gravity.END; y = 150 }
-                  wm.addView(b, lp)
-                  button = b
+                  wm.addView(box, lp)
+                  panel = box
+                  drawBtn = b
+              }
+
+              private fun pickArea() {
+                  if (areaView != null) return
+                  val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  val v = AreaView(this) { r ->
+                      main.post {
+                          areaView?.let { wm.removeView(it) }
+                          areaView = null
+                          if (r != null) {
+                              area = r
+                              Toast.makeText(this, "Area definida! Toque em ▶ DESENHAR", Toast.LENGTH_LONG).show()
+                          } else {
+                              Toast.makeText(this, "Area muito pequena, tente de novo", Toast.LENGTH_SHORT).show()
+                          }
+                      }
+                  }
+                  val lp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  wm.addView(v, lp)
+                  areaView = v
               }
 
               private fun startDrawing() {
@@ -501,7 +607,12 @@ jobs:
                   }
                   drawing = true
                   stopFlag = false
-                  button?.apply { text = "■ PARAR"; setBackgroundColor(Color.parseColor("#CCB3261E")) }
+                  drawBtn?.apply { text = "■ PARAR"; setBackgroundColor(Color.parseColor("#CCB3261E")) }
+                  val dm = resources.displayMetrics
+                  val target = area ?: RectF(
+                      dm.widthPixels * 0.04f, dm.heightPixels * 0.11f,
+                      dm.widthPixels * 0.96f, dm.heightPixels * 0.89f
+                  )
                   Thread {
                       val strokes = Tracer.strokes(bmp, Shared.sensitivity, Shared.photoMode)
                       if (strokes.isEmpty()) {
@@ -521,10 +632,9 @@ jobs:
                       }
                       val bw = maxOf(1f, maxX - minX)
                       val bh = maxOf(1f, maxY - minY)
-                      val dm = resources.displayMetrics
-                      val sc = minOf(dm.widthPixels * 0.92f / bw, dm.heightPixels * 0.78f / bh)
-                      val ox = dm.widthPixels / 2f - (minX + maxX) / 2f * sc
-                      val oy = dm.heightPixels / 2f - (minY + maxY) / 2f * sc
+                      val sc = minOf(target.width() * 0.96f / bw, target.height() * 0.96f / bh)
+                      val ox = target.centerX() - (minX + maxX) / 2f * sc
+                      val oy = target.centerY() - (minY + maxY) / 2f * sc
                       main.post { drawNext(strokes, 0, sc, ox, oy) }
                   }.start()
               }
@@ -536,7 +646,7 @@ jobs:
 
               private fun finish() {
                   drawing = false
-                  button?.apply { text = "▶ DESENHAR"; setBackgroundColor(Color.parseColor("#CC1B7F3B")) }
+                  drawBtn?.apply { text = "▶ DESENHAR"; setBackgroundColor(Color.parseColor("#CC1B7F3B")) }
               }
 
               private fun drawNext(s: List<Stroke>, i: Int, sc: Float, ox: Float, oy: Float) {
@@ -561,12 +671,13 @@ jobs:
                       }
                       p.lineTo(ox + st.x[n - 1] * sc, oy + st.y[n - 1] * sc)
                   }
-                  val dur = (len / 0.7f).toLong().coerceIn(30L, 20000L)
+                  val dur = (len / Shared.speed).toLong().coerceIn(120L, 20000L)
                   val g = GestureDescription.Builder()
                       .addStroke(GestureDescription.StrokeDescription(p, 0, dur)).build()
+                  val next = Runnable { drawNext(s, i + 1, sc, ox, oy) }
                   val ok = dispatchGesture(g, object : GestureResultCallback() {
-                      override fun onCompleted(d: GestureDescription?) = drawNext(s, i + 1, sc, ox, oy)
-                      override fun onCancelled(d: GestureDescription?) = drawNext(s, i + 1, sc, ox, oy)
+                      override fun onCompleted(d: GestureDescription?) { main.postDelayed(next, 40) }
+                      override fun onCancelled(d: GestureDescription?) { main.postDelayed(next, 40) }
                   }, null)
                   if (!ok) finish()
               }
@@ -574,7 +685,9 @@ jobs:
               override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
               override fun onInterrupt() { stopFlag = true; finish() }
               override fun onDestroy() {
-                  (getSystemService(WINDOW_SERVICE) as WindowManager).let { wm -> button?.let { wm.removeView(it) } }
+                  val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  panel?.let { wm.removeView(it) }
+                  areaView?.let { wm.removeView(it) }
                   super.onDestroy()
               }
           }
@@ -598,7 +711,7 @@ jobs:
                   super.onCreate(b)
                   val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48) }
                   val info = TextView(this).apply {
-                      text = "1) Ative 'Auto Desenho' em Acessibilidade\n2) Escolha a imagem\n3) Abra o Ibis Paint/jogo, selecione o pincel preto e toque em ▶ DESENHAR (botão flutuante). ■ PARAR interrompe."
+                      text = "1) Ative 'Auto Desenho' em Acessibilidade\n2) Escolha a imagem\n3) Abra o Ibis Paint/jogo e selecione o pincel preto\n4) Toque em ▭ ÁREA e arraste o dedo marcando o quadro de desenho\n5) Toque em ▶ DESENHAR. ■ PARAR interrompe."
                   }
                   val b1 = Button(this).apply {
                       text = "Ativar acessibilidade"
@@ -623,12 +736,23 @@ jobs:
                           override fun onStopTrackingTouch(s: SeekBar?) {}
                       })
                   }
+                  val sp = SeekBar(this).apply {
+                      max = 100
+                      progress = 20
+                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { Shared.speed = 0.1f + p / 100f * 0.9f }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) {}
+                      })
+                  }
                   l.addView(info)
                   l.addView(b1)
                   l.addView(b2)
                   l.addView(cb)
                   l.addView(TextView(this).apply { text = "Sensibilidade (direita = mais linhas)" })
                   l.addView(sb)
+                  l.addView(TextView(this).apply { text = "Velocidade (esquerda = mais lento, melhor para jogos)" })
+                  l.addView(sp)
                   setContentView(l)
               }
 
