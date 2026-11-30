@@ -103,15 +103,26 @@ jobs:
 
           import android.graphics.Bitmap
           import kotlin.math.abs
+          import kotlin.math.hypot
+          import kotlin.math.sqrt
 
           object Shared {
               @Volatile var bitmap: Bitmap? = null
-              @Volatile var threshold = 90   // menor = mais linhas
+              @Volatile var sensitivity = 100
+              @Volatile var photoMode = false
           }
 
-          /** Converte a imagem em lista de tracos (cada traco = lista de pontos x,y em pixels da imagem). */
+          class Stroke(val x: FloatArray, val y: FloatArray)
+
+          /**
+           * Desenho de linhas: acha o CENTRO de cada linha preta (afinamento Zhang-Suen),
+           * entao segue cada linha como um unico traco. Areas pretas grandes (pupilas) sao preenchidas.
+           */
           object Tracer {
-              fun strokes(src: Bitmap, threshold: Int): List<List<IntArray>> {
+              private val DX = intArrayOf(1, 0, -1, 0, 1, -1, -1, 1)
+              private val DY = intArrayOf(0, 1, 0, -1, 1, 1, -1, -1)
+
+              fun strokes(src: Bitmap, sens: Int, photo: Boolean): List<Stroke> {
                   val w = src.width
                   val h = src.height
                   val px = IntArray(w * h)
@@ -122,202 +133,318 @@ jobs:
                       val lum = (((c shr 16) and 255) * 299 + ((c shr 8) and 255) * 587 + (c and 255) * 114) / 1000
                       if (a < 40) 255 else lum
                   }
-                  val edge = BooleanArray(w * h)
-                  for (y in 1 until h - 1) for (x in 1 until w - 1) {
-                      val i = y * w + x
-                      val gx = -g[i - w - 1] + g[i - w + 1] - 2 * g[i - 1] + 2 * g[i + 1] - g[i + w - 1] + g[i + w + 1]
-                      val gy = -g[i - w - 1] - 2 * g[i - w] - g[i - w + 1] + g[i + w - 1] + 2 * g[i + w] + g[i + w + 1]
-                      edge[i] = (abs(gx) + abs(gy)) / 4 > threshold
-                  }
-                  val visited = BooleanArray(w * h)
-                  val out = ArrayList<List<IntArray>>()
-                  val dx = intArrayOf(1, 1, 0, -1, -1, -1, 0, 1)
-                  val dy = intArrayOf(0, 1, 1, 1, 0, -1, -1, -1)
-                  for (y in 1 until h - 1) for (x in 1 until w - 1) {
-                      if (!edge[y * w + x] || visited[y * w + x]) continue
-                      val path = ArrayList<IntArray>()
-                      var cx = x; var cy = y
-                      visited[cy * w + cx] = true
-                      path.add(intArrayOf(cx, cy))
-                      while (true) {
-                          var moved = false
-                          for (k in 0 until 8) {
-                              val nx = cx + dx[k]; val ny = cy + dy[k]
-                              if (nx < 1 || ny < 1 || nx >= w - 1 || ny >= h - 1) continue
-                              val j = ny * w + nx
-                              if (edge[j] && !visited[j]) {
-                                  visited[j] = true
-                                  cx = nx; cy = ny
-                                  path.add(intArrayOf(cx, cy))
-                                  moved = true
-                                  break
-                              }
-                          }
-                          if (!moved) break
+                  val orig = BooleanArray(w * h)
+                  if (photo) {
+                      val thr = (200 - sens).coerceIn(15, 200)
+                      for (y in 1 until h - 1) for (x in 1 until w - 1) {
+                          val i = y * w + x
+                          val gx = -g[i - w - 1] + g[i - w + 1] - 2 * g[i - 1] + 2 * g[i + 1] - g[i + w - 1] + g[i + w + 1]
+                          val gy = -g[i - w - 1] - 2 * g[i - w] - g[i - w + 1] + g[i + w - 1] + 2 * g[i + w] + g[i + w + 1]
+                          orig[i] = (abs(gx) + abs(gy)) / 4 > thr
                       }
-                      if (path.size >= 4) out.add(path)
+                  } else {
+                      val thr = (60 + sens).coerceIn(60, 250)
+                      for (i in g.indices) orig[i] = g[i] < thr
+                  }
+                  for (x in 0 until w) { orig[x] = false; orig[(h - 1) * w + x] = false }
+                  for (y in 0 until h) { orig[y * w] = false; orig[y * w + w - 1] = false }
+
+                  val region = if (photo) IntArray(w * h) else blobRegions(orig, w, h)
+                  val line = BooleanArray(w * h) { orig[it] && region[it] == 0 }
+                  thin(line, w, h)
+
+                  val all = ArrayList<Stroke>()
+                  all.addAll(trace(line, w, h))
+                  all.addAll(fills(region, w, h))
+                  return order(all)
+              }
+
+              /** Acha manchas pretas grossas (pupilas etc). Retorna mapa com id da mancha (0 = nenhuma). */
+              private fun blobRegions(orig: BooleanArray, w: Int, h: Int): IntArray {
+                  var cur = orig.copyOf()
+                  repeat(3) {
+                      val nxt = BooleanArray(w * h)
+                      for (y in 1 until h - 1) for (x in 1 until w - 1) {
+                          val i = y * w + x
+                          if (!cur[i]) continue
+                          var all = true
+                          loop@ for (dy in -1..1) for (dx in -1..1) {
+                              if (!cur[i + dy * w + dx]) { all = false; break@loop }
+                          }
+                          nxt[i] = all
+                      }
+                      cur = nxt
+                  }
+                  val lab = IntArray(w * h)
+                  val stack = IntArray(w * h)
+                  var next = 0
+                  for (s in 0 until w * h) {
+                      if (!cur[s] || lab[s] != 0) continue
+                      var sp = 0
+                      val members = ArrayList<Int>()
+                      lab[s] = -1
+                      stack[sp++] = s
+                      while (sp > 0) {
+                          val i = stack[--sp]
+                          members.add(i)
+                          val x = i % w
+                          val y = i / w
+                          for (k in 0 until 4) {
+                              val nx = x + DX[k]
+                              val ny = y + DY[k]
+                              if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+                              val j = ny * w + nx
+                              if (cur[j] && lab[j] == 0) { lab[j] = -1; stack[sp++] = j }
+                          }
+                      }
+                      if (members.size >= 40) {
+                          next++
+                          for (i in members) lab[i] = next
+                      } else {
+                          for (i in members) lab[i] = -2
+                      }
+                  }
+                  for (i in lab.indices) if (lab[i] < 0) lab[i] = 0
+                  repeat(3) {
+                      val prev = lab.copyOf()
+                      for (y in 1 until h - 1) for (x in 1 until w - 1) {
+                          val i = y * w + x
+                          if (prev[i] != 0 || !orig[i]) continue
+                          var found = 0
+                          loop@ for (dy in -1..1) for (dx in -1..1) {
+                              val l = prev[i + dy * w + dx]
+                              if (l != 0) { found = l; break@loop }
+                          }
+                          lab[i] = found
+                      }
+                  }
+                  return lab
+              }
+
+              private fun fills(region: IntArray, w: Int, h: Int): List<Stroke> {
+                  val out = ArrayList<Stroke>()
+                  var y = 1
+                  while (y < h - 1) {
+                      var x = 0
+                      while (x < w) {
+                          val l = region[y * w + x]
+                          if (l == 0) { x++; continue }
+                          var e = x
+                          while (e + 1 < w && region[y * w + e + 1] == l) e++
+                          if (e - x >= 1) {
+                              out.add(Stroke(floatArrayOf(x.toFloat(), e.toFloat()), floatArrayOf(y.toFloat(), y.toFloat())))
+                          }
+                          x = e + 1
+                      }
+                      y += 2
                   }
                   return out
               }
-          }
-          EOF_6
-          mkdir -p app/src/main/java/com/autodesenho
-          cat > app/src/main/java/com/autodesenho/DrawService.kt <<'EOF_7'
-          package com.autodesenho
 
-          import android.accessibilityservice.AccessibilityService
-          import android.accessibilityservice.GestureDescription
-          import android.graphics.Color
-          import android.graphics.Path
-          import android.graphics.PixelFormat
-          import android.os.Handler
-          import android.os.Looper
-          import android.view.Gravity
-          import android.view.WindowManager
-          import android.view.accessibility.AccessibilityEvent
-          import android.widget.Button
-          import android.widget.Toast
-
-          class DrawService : AccessibilityService() {
-              private val main = Handler(Looper.getMainLooper())
-              private var button: Button? = null
-              @Volatile private var drawing = false
-              @Volatile private var stopFlag = false
-
-              override fun onServiceConnected() {
-                  val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-                  val b = Button(this).apply {
-                      text = "▶ DESENHAR"
-                      setBackgroundColor(Color.parseColor("#CC1B7F3B"))
-                      setTextColor(Color.WHITE)
-                      setOnClickListener { if (drawing) stopDrawing() else startDrawing() }
+              /** Zhang-Suen: afina as linhas para 1 pixel de largura (o centro da linha). */
+              private fun thin(m: BooleanArray, w: Int, h: Int) {
+                  val del = IntArray(w * h)
+                  var changed = true
+                  var guard = 0
+                  while (changed && guard < 100) {
+                      changed = false
+                      guard++
+                      for (step in 0..1) {
+                          var n = 0
+                          for (y in 1 until h - 1) for (x in 1 until w - 1) {
+                              val i = y * w + x
+                              if (!m[i]) continue
+                              val p2 = m[i - w]
+                              val p3 = m[i - w + 1]
+                              val p4 = m[i + 1]
+                              val p5 = m[i + w + 1]
+                              val p6 = m[i + w]
+                              val p7 = m[i + w - 1]
+                              val p8 = m[i - 1]
+                              val p9 = m[i - w - 1]
+                              var b = 0
+                              if (p2) b++
+                              if (p3) b++
+                              if (p4) b++
+                              if (p5) b++
+                              if (p6) b++
+                              if (p7) b++
+                              if (p8) b++
+                              if (p9) b++
+                              if (b < 2 || b > 6) continue
+                              var a = 0
+                              if (!p2 && p3) a++
+                              if (!p3 && p4) a++
+                              if (!p4 && p5) a++
+                              if (!p5 && p6) a++
+                              if (!p6 && p7) a++
+                              if (!p7 && p8) a++
+                              if (!p8 && p9) a++
+                              if (!p9 && p2) a++
+                              if (a != 1) continue
+                              if (step == 0) {
+                                  if (p2 && p4 && p6) continue
+                                  if (p4 && p6 && p8) continue
+                              } else {
+                                  if (p2 && p4 && p8) continue
+                                  if (p2 && p6 && p8) continue
+                              }
+                              del[n++] = i
+                          }
+                          if (n > 0) changed = true
+                          for (k in 0 until n) m[del[k]] = false
+                      }
                   }
-                  val lp = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply { gravity = Gravity.TOP or Gravity.END; y = 150 }
-                  wm.addView(b, lp)
-                  button = b
               }
 
-              private fun startDrawing() {
-                  val bmp = Shared.bitmap
-                  if (bmp == null) {
-                      Toast.makeText(this, "Escolha uma imagem no app primeiro", Toast.LENGTH_LONG).show()
-                      return
+              /** Segue o esqueleto formando tracos longos e continuos. */
+              private fun trace(m: BooleanArray, w: Int, h: Int): List<Stroke> {
+                  val vis = BooleanArray(w * h)
+                  val paths = ArrayList<IntArray>()
+
+                  fun nbc(i: Int): Int {
+                      var c = 0
+                      for (k in 0 until 8) if (m[i + DY[k] * w + DX[k]]) c++
+                      return c
                   }
-                  drawing = true
-                  stopFlag = false
-                  button?.apply { text = "■ PARAR"; setBackgroundColor(Color.parseColor("#CCB3261E")) }
-                  Thread {
-                      val strokes = Tracer.strokes(bmp, Shared.threshold)
-                      val dm = resources.displayMetrics
-                      val scale = minOf(dm.widthPixels * 0.9f / bmp.width, dm.heightPixels * 0.8f / bmp.height)
-                      val offX = (dm.widthPixels - bmp.width * scale) / 2f
-                      val offY = (dm.heightPixels - bmp.height * scale) / 2f
-                      main.post { drawNext(strokes, 0, scale, offX, offY) }
-                  }.start()
-              }
 
-              private fun stopDrawing() {
-                  stopFlag = true
-                  finish()
-              }
-
-              private fun finish() {
-                  drawing = false
-                  button?.apply { text = "▶ DESENHAR"; setBackgroundColor(Color.parseColor("#CC1B7F3B")) }
-              }
-
-              private fun drawNext(s: List<List<IntArray>>, i: Int, sc: Float, ox: Float, oy: Float) {
-                  if (stopFlag || i >= s.size) { finish(); return }
-                  val pts = s[i]
-                  val p = Path()
-                  p.moveTo(ox + pts[0][0] * sc, oy + pts[0][1] * sc)
-                  var k = 1
-                  while (k < pts.size) {
-                      p.lineTo(ox + pts[k][0] * sc, oy + pts[k][1] * sc)
-                      k += 2
+                  fun walk(start: Int): ArrayList<Int> {
+                      val out = ArrayList<Int>()
+                      var cur = start
+                      var dx = 0
+                      var dy = 0
+                      while (true) {
+                          val cx = cur % w
+                          val cy = cur / w
+                          var best = -1
+                          var bs = -9f
+                          for (k in 0 until 8) {
+                              val nx = cx + DX[k]
+                              val ny = cy + DY[k]
+                              if (nx < 1 || ny < 1 || nx >= w - 1 || ny >= h - 1) continue
+                              val j = ny * w + nx
+                              if (m[j] && !vis[j]) {
+                                  val nrm = if (k < 4) 1f else 1.4142135f
+                                  val s = (DX[k] * dx + DY[k] * dy) / nrm + (if (k < 4) 0.1f else 0f)
+                                  if (s > bs) { bs = s; best = k }
+                              }
+                          }
+                          if (best < 0) break
+                          cur = (cy + DY[best]) * w + (cx + DX[best])
+                          dx = DX[best]
+                          dy = DY[best]
+                          vis[cur] = true
+                          out.add(cur)
+                      }
+                      // fecha a emenda com um pixel ja desenhado vizinho
+                      val ex = cur % w
+                      val ey = cur / w
+                      for (k in 0 until 8) {
+                          val nx = ex + DX[k]
+                          val ny = ey + DY[k]
+                          if (nx < 1 || ny < 1 || nx >= w - 1 || ny >= h - 1) continue
+                          val j = ny * w + nx
+                          if (m[j] && vis[j] && j != start) {
+                              var inTail = false
+                              val from = maxOf(0, out.size - 4)
+                              for (t in from until out.size) if (out[t] == j) inTail = true
+                              if (!inTail) { out.add(j); break }
+                          }
+                      }
+                      return out
                   }
-                  val last = pts.last()
-                  p.lineTo(ox + last[0] * sc, oy + last[1] * sc)
-                  val dur = (pts.size * 4L).coerceIn(30L, 5000L)
-                  val g = GestureDescription.Builder()
-                      .addStroke(GestureDescription.StrokeDescription(p, 0, dur)).build()
-                  val ok = dispatchGesture(g, object : GestureResultCallback() {
-                      override fun onCompleted(d: GestureDescription?) = drawNext(s, i + 1, sc, ox, oy)
-                      override fun onCancelled(d: GestureDescription?) = drawNext(s, i + 1, sc, ox, oy)
-                  }, null)
-                  if (!ok) finish()
-              }
 
-              override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
-              override fun onInterrupt() { stopFlag = true; finish() }
-              override fun onDestroy() {
-                  (getSystemService(WINDOW_SERVICE) as WindowManager).let { wm -> button?.let { wm.removeView(it) } }
-                  super.onDestroy()
-              }
-          }
-          EOF_7
-          mkdir -p app/src/main/java/com/autodesenho
-          cat > app/src/main/java/com/autodesenho/MainActivity.kt <<'EOF_8'
-          package com.autodesenho
-
-          import android.app.Activity
-          import android.content.Intent
-          import android.graphics.Bitmap
-          import android.graphics.BitmapFactory
-          import android.os.Bundle
-          import android.provider.Settings
-          import android.widget.*
-
-          class MainActivity : Activity() {
-              private val PICK = 1
-              private lateinit var info: TextView
-
-              override fun onCreate(b: Bundle?) {
-                  super.onCreate(b)
-                  val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48) }
-                  info = TextView(this).apply {
-                      text = "1) Ative 'Auto Desenho' em Acessibilidade\n2) Escolha a imagem\n3) Abra o Ibis Paint/jogo, selecione o pincel preto e toque em ▶ DESENHAR (botão flutuante). ■ PARAR interrompe."
+                  for (i in 0 until w * h) {
+                      if (m[i] && !vis[i] && nbc(i) == 1) {
+                          vis[i] = true
+                          val p = ArrayList<Int>()
+                          p.add(i)
+                          p.addAll(walk(i))
+                          if (p.size >= 4) paths.add(p.toIntArray())
+                      }
                   }
-                  val b1 = Button(this).apply { text = "Ativar acessibilidade"
-                      setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
-                  val b2 = Button(this).apply { text = "Escolher imagem"
-                      setOnClickListener {
-                          startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, PICK)
-                      } }
-                  val sb = SeekBar(this).apply { max = 200; progress = 90
-                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { Shared.threshold = maxOf(10, p) }
-                          override fun onStartTrackingTouch(s: SeekBar?) {}
-                          override fun onStopTrackingTouch(s: SeekBar?) {}
-                      }) }
-                  l.addView(info); l.addView(b1); l.addView(b2)
-                  l.addView(TextView(this).apply { text = "Detalhe das linhas (esquerda = mais linhas)" })
-                  l.addView(sb)
-                  setContentView(l)
+                  for (i in 0 until w * h) {
+                      if (m[i] && !vis[i]) {
+                          vis[i] = true
+                          val f = walk(i)
+                          val b = walk(i)
+                          val p = ArrayList<Int>()
+                          p.addAll(b.reversed())
+                          p.add(i)
+                          p.addAll(f)
+                          if (p.size >= 4) paths.add(p.toIntArray())
+                      }
+                  }
+
+                  val out = ArrayList<Stroke>()
+                  for (p in paths) {
+                      val xs = FloatArray(p.size) { (p[it] % w).toFloat() }
+                      val ys = FloatArray(p.size) { (p[it] / w).toFloat() }
+                      val keep = rdp(xs, ys, 0.8f)
+                      out.add(Stroke(FloatArray(keep.size) { xs[keep[it]] }, FloatArray(keep.size) { ys[keep[it]] }))
+                  }
+                  return out
               }
 
-              override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
-                  super.onActivityResult(rc, res, data)
-                  val uri = data?.data ?: return
-                  if (rc != PICK || res != RESULT_OK) return
-                  val raw = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it) } ?: return
-                  val s = 220f / maxOf(raw.width, raw.height)
-                  Shared.bitmap = Bitmap.createScaledBitmap(raw, (raw.width * s).toInt().coerceAtLeast(10), (raw.height * s).toInt().coerceAtLeast(10), true)
-                  Toast.makeText(this, "Imagem carregada!", Toast.LENGTH_SHORT).show()
+              /** Simplifica o traco mantendo a forma (Ramer-Douglas-Peucker). */
+              private fun rdp(xs: FloatArray, ys: FloatArray, eps: Float): IntArray {
+                  val n = xs.size
+                  val keep = BooleanArray(n)
+                  keep[0] = true
+                  keep[n - 1] = true
+                  val stack = ArrayList<IntArray>()
+                  stack.add(intArrayOf(0, n - 1))
+                  while (stack.isNotEmpty()) {
+                      val seg = stack.removeAt(stack.size - 1)
+                      val a = seg[0]
+                      val b = seg[1]
+                      val dx = xs[b] - xs[a]
+                      val dy = ys[b] - ys[a]
+                      val len = sqrt(dx * dx + dy * dy)
+                      var maxD = 0f
+                      var idx = -1
+                      for (i in a + 1 until b) {
+                          val d = if (len == 0f) hypot(xs[i] - xs[a], ys[i] - ys[a])
+                          else abs(dx * (ys[i] - ys[a]) - dy * (xs[i] - xs[a])) / len
+                          if (d > maxD) { maxD = d; idx = i }
+                      }
+                      if (idx >= 0 && maxD > eps) {
+                          keep[idx] = true
+                          stack.add(intArrayOf(a, idx))
+                          stack.add(intArrayOf(idx, b))
+                      }
+                  }
+                  val res = ArrayList<Int>()
+                  for (i in 0 until n) if (keep[i]) res.add(i)
+                  return res.toIntArray()
               }
-          }
-          EOF_8
-      - name: Compilar
-        working-directory: proj
-        run: gradle assembleDebug --no-daemon
-      - name: Publicar APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "apk-${{ github.run_number }}" proj/app/build/outputs/apk/debug/app-debug.apk --title "Auto Desenho APK ${{ github.run_number }}" --notes "APK pronto" --repo "${{ github.repository }}"
+
+              /** Ordena os tracos pelo mais proximo para o dedo nao "pular" pela tela. */
+              private fun order(list: List<Stroke>): List<Stroke> {
+                  val left = ArrayList<Stroke>(list)
+                  val out = ArrayList<Stroke>()
+                  var cx = 0f
+                  var cy = 0f
+                  while (left.isNotEmpty()) {
+                      var bi = -1
+                      var bd = Float.MAX_VALUE
+                      var rev = false
+                      for (i in left.indices) {
+                          val s = left[i]
+                          val x0 = s.x[0] - cx
+                          val y0 = s.y[0] - cy
+                          val x1 = s.x[s.x.size - 1] - cx
+                          val y1 = s.y[s.y.size - 1] - cy
+                          val d0 = x0 * x0 + y0 * y0
+                          val d1 = x1 * x1 + y1 * y1
+                          if (d0 < bd) { bd = d0; bi = i; rev = false }
+                          if (d1 < bd) { bd = d1; bi = i; rev = true }
+                      }
+                      val s = left.removeAt(bi)
+                      val t = if (rev) Stroke(s.x.reversedArray(), s.y.reversedArray()) else s
+                      out.add(t)
+                      cx = t.x[t.x.size - 1]
+                      cy = t.y[t.y.size - 1]
+                  }
+                  return out
+          
