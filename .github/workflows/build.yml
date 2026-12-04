@@ -25,7 +25,7 @@ jobs:
           cat > settings.gradle.kts <<'EOF_0'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-          rootProject.name = "AutoDesenho"
+          rootProject.name = "CorretorResponde"
           include(":app")
           EOF_0
           cat > build.gradle.kts <<'EOF_1'
@@ -41,14 +41,14 @@ jobs:
               id("org.jetbrains.kotlin.android")
           }
           android {
-              namespace = "com.autodesenho"
+              namespace = "com.corretorresponde"
               compileSdk = 34
               defaultConfig {
-                  applicationId = "com.autodesenho"
+                  applicationId = "com.corretorresponde"
                   minSdk = 26
                   targetSdk = 34
                   versionCode = 1
-                  versionName = "1.2"
+                  versionName = "1.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -61,45 +61,24 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'EOF_3'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application android:icon="@drawable/ic_launcher" android:label="Auto Desenho" android:theme="@android:style/Theme.Material.Light">
-                  <activity android:name=".MainActivity" android:exported="true">
+              <application
+                  android:icon="@drawable/ic_launcher"
+                  android:label="Corretor &amp; Responde"
+                  android:theme="@android:style/Theme.Material.Light">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
-                  <service
-                      android:name=".DrawService"
-                      android:exported="true"
-                      android:label="Auto Desenho"
-                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-                      <intent-filter>
-                          <action android:name="android.accessibilityservice.AccessibilityService"/>
-                      </intent-filter>
-                      <meta-data android:name="android.accessibilityservice"
-                          android:resource="@xml/accessibility_config"/>
-                  </service>
               </application>
           </manifest>
           EOF_3
-          mkdir -p app/src/main/res/xml
-          cat > app/src/main/res/xml/accessibility_config.xml <<'EOF_4'
-          <?xml version="1.0" encoding="utf-8"?>
-          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityEventTypes="typeAllMask"
-              android:accessibilityFeedbackType="feedbackGeneric"
-              android:canPerformGestures="true"
-              android:description="@string/desc"
-              android:notificationTimeout="100"/>
-          EOF_4
-          mkdir -p app/src/main/res/values
-          cat > app/src/main/res/values/strings.xml <<'EOF_5'
-          <resources>
-              <string name="desc">Simula toques na tela para desenhar a imagem escolhida.</string>
-          </resources>
-          EOF_5
           mkdir -p app/src/main/res/drawable
-          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_6'
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_4'
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="108dp"
@@ -107,968 +86,637 @@ jobs:
               android:viewportWidth="108"
               android:viewportHeight="108">
               <path
-                  android:fillColor="#1B7F3B"
+                  android:fillColor="#0F766E"
                   android:pathData="M24,0 H84 A24,24 0 0 1 108,24 V84 A24,24 0 0 1 84,108 H24 A24,24 0 0 1 0,84 V24 A24,24 0 0 1 24,0 Z"/>
               <path
                   android:fillColor="#FFFFFF"
-                  android:pathData="M30,78 L36,60 L72,24 L84,36 L48,72 Z"/>
+                  android:pathData="M28,34 H80 V42 H28 Z M28,50 H68 V58 H28 Z M28,66 H56 V74 H28 Z"/>
               <path
-                  android:fillColor="#111111"
-                  android:pathData="M30,78 L34,67 L41,74 Z"/>
-              <path
-                  android:fillColor="#00000000"
-                  android:strokeColor="#FFFFFF"
-                  android:strokeWidth="3"
-                  android:strokeLineCap="round"
-                  android:pathData="M28,90 Q42,82 56,90 T84,90"/>
+                  android:fillColor="#34D399"
+                  android:pathData="M62,68 L67,63 L72,68 L82,58 L87,63 L72,78 Z"/>
           </vector>
-          EOF_6
-          mkdir -p app/src/main/java/com/autodesenho
-          cat > app/src/main/java/com/autodesenho/Tracer.kt <<'EOF_7'
-          package com.autodesenho
+          EOF_4
+          mkdir -p app/src/main/java/com/corretorresponde
+          cat > app/src/main/java/com/corretorresponde/TextCorrector.kt <<'EOF_5'
+          package com.corretorresponde
 
-          import android.graphics.Bitmap
-          import kotlin.math.abs
-          import kotlin.math.hypot
-          import kotlin.math.sqrt
+          import java.util.Locale
 
-          object Shared {
-              @Volatile var bitmap: Bitmap? = null
-              @Volatile var sensitivity = 100
-              @Volatile var photoMode = false
-              @Volatile var skipBig = false
-              @Volatile var speed = 0.28f
-              @Volatile var strokeDelayMs = 45L
-              @Volatile var minStrokeLen = 8f
-          }
+          data class CorrectionResult(
+              val correctedText: String,
+              val details: String,
+              val changeCount: Int
+          )
 
-          class Stroke(val x: FloatArray, val y: FloatArray)
+          object TextCorrector {
 
-          /**
-           * Desenho de linhas: acha o CENTRO de cada linha (afinamento Zhang-Suen),
-           * independente de a borda original ser fina ou grossa, evitando grade feia.
-           */
-          object Tracer {
-              private val DX = intArrayOf(1, 0, -1, 0, 1, -1, -1, 1)
-              private val DY = intArrayOf(0, 1, 0, -1, 1, 1, -1, -1)
+              private val wordFixes: List<Pair<Regex, Pair<String, String>>> = listOf(
+                  // Ortografia e acentuacao comuns
+                  Regex("\\bvoce\\b", RegexOption.IGNORE_CASE) to ("você" to "Acento circunflexo em 'você'."),
+                  Regex("\\bvoces\\b", RegexOption.IGNORE_CASE) to ("vocês" to "Acento circunflexo em 'vocês'."),
+                  Regex("\\btambem\\b", RegexOption.IGNORE_CASE) to ("também" to "Acento agudo em 'também'."),
+                  Regex("\\bja\\b", RegexOption.IGNORE_CASE) to ("já" to "Acento agudo em 'já'."),
+                  Regex("\\bso\\b", RegexOption.IGNORE_CASE) to ("só" to "Acento agudo em 'só'."),
+                  Regex("\\bate\\b", RegexOption.IGNORE_CASE) to ("até" to "Acento agudo em 'até'."),
+                  Regex("\\bnos\\b", RegexOption.IGNORE_CASE) to ("nós" to "Acento agudo em 'nós'."),
+                  Regex("\\bmae\\b", RegexOption.IGNORE_CASE) to ("mãe" to "Til em 'mãe'."),
+                  Regex("\\bmaes\\b", RegexOption.IGNORE_CASE) to ("mães" to "Til em 'mães'."),
+                  Regex("\\bpao\\b", RegexOption.IGNORE_CASE) to ("pão" to "Til em 'pão'."),
+                  Regex("\\bpaes\\b", RegexOption.IGNORE_CASE) to ("pães" to "Til em 'pães'."),
+                  Regex("\\bnao\\b", RegexOption.IGNORE_CASE) to ("não" to "Til em 'não'."),
+                  Regex("\\bentao\\b", RegexOption.IGNORE_CASE) to ("então" to "Til em 'então'."),
+                  Regex("\\bcoracao\\b", RegexOption.IGNORE_CASE) to ("coração" to "Cedilha e til em 'coração'."),
+                  Regex("\\bcomecar\\b", RegexOption.IGNORE_CASE) to ("começar" to "Cedilha em 'começar'."),
+                  Regex("\\bcomecou\\b", RegexOption.IGNORE_CASE) to ("começou" to "Cedilha em 'começou'."),
+                  Regex("\\balmoco\\b", RegexOption.IGNORE_CASE) to ("almoço" to "Cedilha em 'almoço'."),
+                  Regex("\\bcabeca\\b", RegexOption.IGNORE_CASE) to ("cabeça" to "Cedilha em 'cabeça'."),
+                  Regex("\\bforca\\b", RegexOption.IGNORE_CASE) to ("força" to "Cedilha em 'força'."),
+                  Regex("\\bgraca\\b", RegexOption.IGNORE_CASE) to ("graça" to "Cedilha em 'graça'."),
+                  Regex("\\bpossivel\\b", RegexOption.IGNORE_CASE) to ("possível" to "Acento agudo em 'possível'."),
+                  Regex("\\bfacil\\b", RegexOption.IGNORE_CASE) to ("fácil" to "Acento agudo em 'fácil'."),
+                  Regex("\\bdificil\\b", RegexOption.IGNORE_CASE) to ("difícil" to "Acento agudo em 'difícil'."),
+                  Regex("\\butil\\b", RegexOption.IGNORE_CASE) to ("útil" to "Acento agudo em 'útil'."),
+                  Regex("\\bproximo\\b", RegexOption.IGNORE_CASE) to ("próximo" to "Acento agudo em 'próximo'."),
+                  Regex("\\bproxima\\b", RegexOption.IGNORE_CASE) to ("próxima" to "Acento agudo em 'próxima'."),
+                  Regex("\\bultima\\b", RegexOption.IGNORE_CASE) to ("última" to "Acento agudo em 'última'."),
+                  Regex("\\bultimo\\b", RegexOption.IGNORE_CASE) to ("último" to "Acento agudo em 'último'."),
+                  Regex("\\bpublico\\b", RegexOption.IGNORE_CASE) to ("público" to "Acento agudo em 'público'."),
+                  Regex("\\bnumero\\b", RegexOption.IGNORE_CASE) to ("número" to "Acento agudo em 'número'."),
+                  Regex("\\bmusica\\b", RegexOption.IGNORE_CASE) to ("música" to "Acento agudo em 'música'."),
+                  Regex("\\bduvida\\b", RegexOption.IGNORE_CASE) to ("dúvida" to "Acento agudo em 'dúvida'."),
+                  Regex("\\bhistoria\\b", RegexOption.IGNORE_CASE) to ("história" to "Acento agudo em 'história'."),
+                  Regex("\\bmemoria\\b", RegexOption.IGNORE_CASE) to ("memória" to "Acento agudo em 'memória'."),
+                  Regex("\\bsaude\\b", RegexOption.IGNORE_CASE) to ("saúde" to "Acento agudo em 'saúde'."),
+                  Regex("\\bbaú\\b", RegexOption.IGNORE_CASE) to ("baú" to "Acento agudo em 'baú'."),
+                  Regex("\\bau\\b", RegexOption.IGNORE_CASE) to ("aí" to "Correção de palavra / acento em 'aí'."),
+                  Regex("\\bai\\b", RegexOption.IGNORE_CASE) to ("aí" to "Acento agudo em 'aí'."),
+                  Regex("\\baqui\\b", RegexOption.IGNORE_CASE) to ("aqui" to "Grafia padrão de 'aqui'."),
+                  Regex("\\bninguem\\b", RegexOption.IGNORE_CASE) to ("ninguém" to "Acento agudo em 'ninguém'."),
+                  Regex("\\balguem\\b", RegexOption.IGNORE_CASE) to ("alguém" to "Acento agudo em 'alguém'."),
+                  Regex("\\bparabens\\b", RegexOption.IGNORE_CASE) to ("parabéns" to "Acento agudo em 'parabéns'."),
+                  Regex("\\btamem\\b", RegexOption.IGNORE_CASE) to ("também" to "Correção ortográfica de 'também'."),
+                  Regex("\\bmt\\b", RegexOption.IGNORE_CASE) to ("muito" to "Abreviação expandida para 'muito'."),
+                  Regex("\\btd\\b", RegexOption.IGNORE_CASE) to ("tudo" to "Abreviação expandida para 'tudo'."),
+                  Regex("\\bpq\\b", RegexOption.IGNORE_CASE) to ("porque" to "Abreviação expandida para 'porque'."),
+                  Regex("\\bvc\\b", RegexOption.IGNORE_CASE) to ("você" to "Abreviação expandida para 'você'."),
+                  Regex("\\bvcs\\b", RegexOption.IGNORE_CASE) to ("vocês" to "Abreviação expandida para 'vocês'."),
+                  Regex("\\bblz\\b", RegexOption.IGNORE_CASE) to ("beleza" to "Abreviação expandida para 'beleza'."),
+                  Regex("\\bvlw\\b", RegexOption.IGNORE_CASE) to ("valeu" to "Abreviação expandida para 'valeu'."),
+                  Regex("\\bqnd\\b", RegexOption.IGNORE_CASE) to ("quando" to "Abreviação expandida para 'quando'."),
+                  Regex("\\bqm\\b", RegexOption.IGNORE_CASE) to ("quem" to "Abreviação expandida para 'quem'."),
+                  Regex("\\bmsm\\b", RegexOption.IGNORE_CASE) to ("mesmo" to "Abreviação expandida para 'mesmo'."),
+                  Regex("\\bmsma\\b", RegexOption.IGNORE_CASE) to ("mesma" to "Abreviação expandida para 'mesma'."),
+                  Regex("\\bconsegui\\b", RegexOption.IGNORE_CASE) to ("consegui" to "Grafia verificada em 'consegui'."),
+                  Regex("\\bdisse\\b", RegexOption.IGNORE_CASE) to ("disse" to "Grafia verificada em 'disse'."),
+                  Regex("\\bfiz\\b", RegexOption.IGNORE_CASE) to ("fiz" to "Grafia correta com 'z' em 'fiz'."),
+                  Regex("\\bfes\\b", RegexOption.IGNORE_CASE) to ("fez" to "Grafia correta com 'z' em 'fez'."),
+                  Regex("\\bvezes\\b", RegexOption.IGNORE_CASE) to ("vezes" to "Grafia correta com 'z' em 'vezes'."),
+                  Regex("\\bmes\\b", RegexOption.IGNORE_CASE) to ("mês" to "Acento circunflexo em 'mês'."),
+                  Regex("\\bmeses\\b", RegexOption.IGNORE_CASE) to ("meses" to "Grafia correta em 'meses'."),
+                  Regex("\\bnois\\b", RegexOption.IGNORE_CASE) to ("nós" to "Acento agudo em 'nós'."),
+                  Regex("\\beu vou\\b", RegexOption.IGNORE_CASE) to ("eu vou" to "Concordância verbal correta com 'eu'.")
+              )
 
-              fun strokes(src: Bitmap, sens: Int, photo: Boolean, minLen: Float = Shared.minStrokeLen): List<Stroke> {
-                  val w = src.width
-                  val h = src.height
-                  val px = IntArray(w * h)
-                  src.getPixels(px, 0, w, 0, 0, w, h)
-                  val g = IntArray(w * h) { i ->
-                      val c = px[i]
-                      val a = (c ushr 24) and 255
-                      val lum = (((c shr 16) and 255) * 299 + ((c shr 8) and 255) * 587 + (c and 255) * 114) / 1000
-                      if (a < 40) 255 else lum
-                  }
-                  val orig = BooleanArray(w * h)
-                  if (photo) {
-                      val thr = (200 - sens).coerceIn(15, 200)
-                      for (y in 1 until h - 1) for (x in 1 until w - 1) {
-                          val i = y * w + x
-                          val gx = -g[i - w - 1] + g[i - w + 1] - 2 * g[i - 1] + 2 * g[i + 1] - g[i + w - 1] + g[i + w + 1]
-                          val gy = -g[i - w - 1] - 2 * g[i - w] - g[i - w + 1] + g[i + w - 1] + 2 * g[i + w] + g[i + w + 1]
-                          orig[i] = (abs(gx) + abs(gy)) / 4 > thr
-                      }
-                  } else {
-                      val thr = (60 + sens).coerceIn(60, 250)
-                      for (i in g.indices) orig[i] = g[i] < thr
-                  }
-                  for (x in 0 until w) { orig[x] = false; orig[(h - 1) * w + x] = false }
-                  for (y in 0 until h) { orig[y * w] = false; orig[y * w + w - 1] = false }
-
-                  val line = orig.copyOf()
-                  thin(line, w, h)
-
-                  val rawStrokes = trace(line, w, h).filter { s ->
-                      s.x.size >= 3 && strokeLen(s) >= minLen
-                  }
-                  return order(rawStrokes)
-              }
-
-              fun strokeLen(s: Stroke): Float {
-                  var total = 0f
-                  for (i in 1 until s.x.size) {
-                      total += hypot(s.x[i] - s.x[i - 1], s.y[i] - s.y[i - 1])
-                  }
-                  return total
-              }
-
-              /** Zhang-Suen: afina bordas finas e grossas para o centro de 1 pixel. */
-              private fun thin(m: BooleanArray, w: Int, h: Int) {
-                  val del = IntArray(w * h)
-                  var changed = true
-                  var guard = 0
-                  while (changed && guard < 180) {
-                      changed = false
-                      guard++
-                      for (step in 0..1) {
-                          var n = 0
-                          for (y in 1 until h - 1) for (x in 1 until w - 1) {
-                              val i = y * w + x
-                              if (!m[i]) continue
-                              val p2 = m[i - w]
-                              val p3 = m[i - w + 1]
-                              val p4 = m[i + 1]
-                              val p5 = m[i + w + 1]
-                              val p6 = m[i + w]
-                              val p7 = m[i + w - 1]
-                              val p8 = m[i - 1]
-                              val p9 = m[i - w - 1]
-                              var b = 0
-                              if (p2) b++
-                              if (p3) b++
-                              if (p4) b++
-                              if (p5) b++
-                              if (p6) b++
-                              if (p7) b++
-                              if (p8) b++
-                              if (p9) b++
-                              if (b < 2 || b > 6) continue
-                              var a = 0
-                              if (!p2 && p3) a++
-                              if (!p3 && p4) a++
-                              if (!p4 && p5) a++
-                              if (!p5 && p6) a++
-                              if (!p6 && p7) a++
-                              if (!p7 && p8) a++
-                              if (!p8 && p9) a++
-                              if (!p9 && p2) a++
-                              if (a != 1) continue
-                              if (step == 0) {
-                                  if (p2 && p4 && p6) continue
-                                  if (p4 && p6 && p8) continue
-                              } else {
-                                  if (p2 && p4 && p8) continue
-                                  if (p2 && p6 && p8) continue
-                              }
-                              del[n++] = i
-                          }
-                          if (n > 0) changed = true
-                          for (k in 0 until n) m[del[k]] = false
-                      }
-                  }
-              }
-
-              /** Segue o esqueleto formando tracos continuos sem emendas extras. */
-              private fun trace(m: BooleanArray, w: Int, h: Int): List<Stroke> {
-                  val vis = BooleanArray(w * h)
-                  val paths = ArrayList<IntArray>()
-
-                  fun nbc(i: Int): Int {
-                      var c = 0
-                      for (k in 0 until 8) if (m[i + DY[k] * w + DX[k]]) c++
-                      return c
-                  }
-
-                  fun walk(start: Int): ArrayList<Int> {
-                      val out = ArrayList<Int>()
-                      var cur = start
-                      var dx = 0
-                      var dy = 0
-                      while (true) {
-                          val cx = cur % w
-                          val cy = cur / w
-                          var best = -1
-                          var bs = -9f
-                          for (k in 0 until 8) {
-                              val nx = cx + DX[k]
-                              val ny = cy + DY[k]
-                              if (nx < 1 || ny < 1 || nx >= w - 1 || ny >= h - 1) continue
-                              val j = ny * w + nx
-                              if (m[j] && !vis[j]) {
-                                  val nrm = if (k < 4) 1f else 1.4142135f
-                                  val s = (DX[k] * dx + DY[k] * dy) / nrm + (if (k < 4) 0.1f else 0f)
-                                  if (s > bs) { bs = s; best = k }
-                              }
-                          }
-                          if (best < 0) break
-                          cur = (cy + DY[best]) * w + (cx + DX[best])
-                          dx = DX[best]
-                          dy = DY[best]
-                          vis[cur] = true
-                          out.add(cur)
-                      }
-                      return out
-                  }
-
-                  for (i in 0 until w * h) {
-                      if (m[i] && !vis[i] && nbc(i) == 1) {
-                          vis[i] = true
-                          val p = ArrayList<Int>()
-                          p.add(i)
-                          p.addAll(walk(i))
-                          if (p.size >= 5) paths.add(p.toIntArray())
-                      }
-                  }
-                  for (i in 0 until w * h) {
-                      if (m[i] && !vis[i]) {
-                          vis[i] = true
-                          val f = walk(i)
-                          val b = walk(i)
-                          val p = ArrayList<Int>()
-                          p.addAll(b.reversed())
-                          p.add(i)
-                          p.addAll(f)
-                          if (p.size >= 5) paths.add(p.toIntArray())
-                      }
-                  }
-
-                  val out = ArrayList<Stroke>()
-                  for (p in paths) {
-                      val xs = FloatArray(p.size) { (p[it] % w).toFloat() }
-                      val ys = FloatArray(p.size) { (p[it] / w).toFloat() }
-                      val keep = rdp(xs, ys, 1.1f)
-                      if (keep.size >= 2) {
-                          out.add(Stroke(FloatArray(keep.size) { xs[keep[it]] }, FloatArray(keep.size) { ys[keep[it]] }))
-                      }
-                  }
-                  return out
-              }
-
-              private fun rdp(xs: FloatArray, ys: FloatArray, eps: Float): IntArray {
-                  val n = xs.size
-                  val keep = BooleanArray(n)
-                  keep[0] = true
-                  keep[n - 1] = true
-                  val stack = ArrayList<IntArray>()
-                  stack.add(intArrayOf(0, n - 1))
-                  while (stack.isNotEmpty()) {
-                      val seg = stack.removeAt(stack.size - 1)
-                      val a = seg[0]
-                      val b = seg[1]
-                      val dx = xs[b] - xs[a]
-                      val dy = ys[b] - ys[a]
-                      val len = sqrt(dx * dx + dy * dy)
-                      var maxD = 0f
-                      var idx = -1
-                      for (i in a + 1 until b) {
-                          val d = if (len == 0f) hypot(xs[i] - xs[a], ys[i] - ys[a])
-                          else abs(dx * (ys[i] - ys[a]) - dy * (xs[i] - xs[a])) / len
-                          if (d > maxD) { maxD = d; idx = i }
-                      }
-                      if (idx >= 0 && maxD > eps) {
-                          keep[idx] = true
-                          stack.add(intArrayOf(a, idx))
-                          stack.add(intArrayOf(idx, b))
-                      }
-                  }
-                  val res = ArrayList<Int>()
-                  for (i in 0 until n) if (keep[i]) res.add(i)
-                  return res.toIntArray()
-              }
-
-              private fun order(list: List<Stroke>): List<Stroke> {
-                  val left = ArrayList<Stroke>(list)
-                  val out = ArrayList<Stroke>()
-                  var cx = 0f
-                  var cy = 0f
-                  while (left.isNotEmpty()) {
-                      var bi = -1
-                      var bd = Float.MAX_VALUE
-                      var rev = false
-                      for (i in left.indices) {
-                          val s = left[i]
-                          val x0 = s.x[0] - cx
-                          val y0 = s.y[0] - cy
-                          val x1 = s.x[s.x.size - 1] - cx
-                          val y1 = s.y[s.y.size - 1] - cy
-                          val d0 = x0 * x0 + y0 * y0
-                          val d1 = x1 * x1 + y1 * y1
-                          if (d0 < bd) { bd = d0; bi = i; rev = false }
-                          if (d1 < bd) { bd = d1; bi = i; rev = true }
-                      }
-                      val s = left.removeAt(bi)
-                      val t = if (rev) Stroke(s.x.reversedArray(), s.y.reversedArray()) else s
-                      out.add(t)
-                      cx = t.x[t.x.size - 1]
-                      cy = t.y[t.y.size - 1]
-                  }
-                  return out
-              }
-          }
-          EOF_7
-          cat > app/src/main/java/com/autodesenho/DrawService.kt <<'EOF_8'
-          package com.autodesenho
-
-          import android.accessibilityservice.AccessibilityService
-          import android.accessibilityservice.GestureDescription
-          import android.content.Context
-          import android.graphics.Canvas
-          import android.graphics.Color
-          import android.graphics.Paint
-          import android.graphics.Path
-          import android.graphics.PixelFormat
-          import android.graphics.RectF
-          import android.os.Handler
-          import android.os.Looper
-          import android.view.Gravity
-          import android.view.MotionEvent
-          import android.view.View
-          import android.view.WindowManager
-          import android.view.accessibility.AccessibilityEvent
-          import android.widget.Button
-          import android.widget.LinearLayout
-          import android.widget.Toast
-          import kotlin.math.abs
-          import kotlin.math.sqrt
-
-          class AreaView(ctx: Context, private val done: (RectF?) -> Unit) : View(ctx) {
-              private var sx = 0f
-              private var sy = 0f
-              private var cx = 0f
-              private var cy = 0f
-              private var rsx = 0f
-              private var rsy = 0f
-              private var rcx = 0f
-              private var rcy = 0f
-              private var active = false
-              private val fill = Paint().apply { color = Color.parseColor("#331B7F3B") }
-              private val line = Paint().apply {
-                  color = Color.parseColor("#FF1B7F3B"); style = Paint.Style.STROKE; strokeWidth = 6f
-              }
-              private val txt = Paint().apply {
-                  color = Color.WHITE; textSize = 44f; textAlign = Paint.Align.CENTER; isAntiAlias = true
-                  setShadowLayer(8f, 0f, 0f, Color.BLACK)
-              }
-
-              init { setBackgroundColor(Color.parseColor("#22000000")) }
-
-              override fun onDraw(c: Canvas) {
-                  if (!active) {
-                      c.drawText("Arraste o dedo do canto de cima-esquerda", width / 2f, height / 2f - 30f, txt)
-                      c.drawText("ate o canto de baixo-direita do quadro de desenho", width / 2f, height / 2f + 30f, txt)
-                  } else {
-                      val r = RectF(minOf(sx, cx), minOf(sy, cy), maxOf(sx, cx), maxOf(sy, cy))
-                      c.drawRect(r, fill)
-                      c.drawRect(r, line)
-                  }
-              }
-
-              override fun onTouchEvent(e: MotionEvent): Boolean {
-                  when (e.actionMasked) {
-                      MotionEvent.ACTION_DOWN -> {
-                          sx = e.x; sy = e.y; cx = sx; cy = sy
-                          rsx = e.rawX; rsy = e.rawY; rcx = rsx; rcy = rsy
-                          active = true
-                          invalidate()
-                      }
-                      MotionEvent.ACTION_MOVE -> {
-                          cx = e.x; cy = e.y; rcx = e.rawX; rcy = e.rawY
-                          invalidate()
-                      }
-                      MotionEvent.ACTION_UP -> {
-                          val r = RectF(minOf(rsx, rcx), minOf(rsy, rcy), maxOf(rsx, rcx), maxOf(rsy, rcy))
-                          done(if (r.width() > 150f && r.height() > 150f) r else null)
-                      }
-                      MotionEvent.ACTION_CANCEL -> done(null)
-                  }
-                  return true
-              }
-          }
-
-          class DrawService : AccessibilityService() {
-              private val main = Handler(Looper.getMainLooper())
-              private var wm: WindowManager? = null
-              private var menuBtn: Button? = null
-              private var menuLp: WindowManager.LayoutParams? = null
-              private var drawerView: LinearLayout? = null
-              private var drawerLp: WindowManager.LayoutParams? = null
-              private var drawBtn: Button? = null
-              private var areaView: View? = null
-              private var area: RectF? = null
-              private var menuOpen = false
-              @Volatile private var drawing = false
-              @Volatile private var stopFlag = false
-
-              private fun loadSavedArea(): RectF? {
-                  val sp = getSharedPreferences("autodesenho_prefs", MODE_PRIVATE)
-                  if (!sp.getBoolean("has_area", false)) return null
-                  return RectF(
-                      sp.getFloat("l", 0f),
-                      sp.getFloat("t", 0f),
-                      sp.getFloat("r", 0f),
-                      sp.getFloat("b", 0f)
-                  )
-              }
-
-              private fun saveArea(r: RectF) {
-                  getSharedPreferences("autodesenho_prefs", MODE_PRIVATE).edit()
-                      .putBoolean("has_area", true)
-                      .putFloat("l", r.left)
-                      .putFloat("t", r.top)
-                      .putFloat("r", r.right)
-                      .putFloat("b", r.bottom)
-                      .apply()
-              }
-
-              private fun overlayParams(w: Int, h: Int, gravity: Int, x: Int, y: Int): WindowManager.LayoutParams {
-                  return WindowManager.LayoutParams(
-                      w,
-                      h,
-                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      this.gravity = gravity
-                      this.x = x
-                      this.y = y
-                  }
-              }
-
-              override fun onServiceConnected() {
-                  area = loadSavedArea()
-                  val manager = getSystemService(WINDOW_SERVICE) as WindowManager
-                  wm = manager
-
-                  val btn = Button(this).apply {
-                      text = if (drawing) "■" else "☰"
-                      setBackgroundColor(Color.parseColor("#D9111827"))
-                      setTextColor(Color.WHITE)
-                      textSize = 18f
-                      minWidth = 0
-                      minimumWidth = 0
-                      setPadding(34, 24, 34, 24)
-                  }
-
-                  val lp = overlayParams(
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      Gravity.TOP or Gravity.START,
-                      24,
-                      220
-                  )
-
-                  var downRawX = 0f
-                  var downRawY = 0f
-                  var startX = 0
-                  var startY = 0
-                  var moved = false
-
-                  btn.setOnTouchListener { v, event ->
-                      when (event.actionMasked) {
-                          MotionEvent.ACTION_DOWN -> {
-                              downRawX = event.rawX
-                              downRawY = event.rawY
-                              startX = lp.x
-                              startY = lp.y
-                              moved = false
-                              true
-                          }
-                          MotionEvent.ACTION_MOVE -> {
-                              val dx = (event.rawX - downRawX).toInt()
-                              val dy = (event.rawY - downRawY).toInt()
-                              if (abs(dx) > 12 || abs(dy) > 12) moved = true
-                              if (moved) {
-                                  val dm = resources.displayMetrics
-                                  lp.x = (startX + dx).coerceIn(0, maxOf(0, dm.widthPixels - v.width))
-                                  lp.y = (startY + dy).coerceIn(0, maxOf(0, dm.heightPixels - v.height))
-                                  manager.updateViewLayout(v, lp)
-                                  if (menuOpen) syncDrawerPosition()
-                              }
-                              true
-                          }
-                          MotionEvent.ACTION_UP -> {
-                              if (!moved) {
-                                  if (drawing) stopDrawing() else toggleMenu()
-                              }
-                              true
-                          }
-                          else -> false
-                      }
-                  }
-
-                  manager.addView(btn, lp)
-                  menuBtn = btn
-                  menuLp = lp
-              }
-
-              private fun syncDrawerPosition() {
-                  val manager = wm ?: return
-                  val drawer = drawerView ?: return
-                  val dLp = drawerLp ?: return
-                  val mLp = menuLp ?: return
-                  val dm = resources.displayMetrics
-                  val btnW = menuBtn?.width ?: 120
-                  val drawerW = drawer.width.takeIf { it > 0 } ?: 340
-                  dLp.x = if (mLp.x + btnW + drawerW + 24 <= dm.widthPixels) {
-                      mLp.x + btnW + 12
-                  } else {
-                      maxOf(12, mLp.x - drawerW - 12)
-                  }
-                  dLp.y = mLp.y.coerceIn(12, maxOf(12, dm.heightPixels - 320))
-                  manager.updateViewLayout(drawer, dLp)
-              }
-
-              private fun toggleMenu() {
-                  if (menuOpen) closeMenu() else openMenu()
-              }
-
-              private fun openMenu() {
-                  val manager = wm ?: return
-                  if (drawerView != null) return
-
-                  val areaBtn = Button(this).apply {
-                      text = "▭ ÁREA"
-                      setBackgroundColor(Color.parseColor("#E61F5FA8"))
-                      setTextColor(Color.WHITE)
-                      setOnClickListener {
-                          closeMenu()
-                          if (!drawing) pickArea()
-                      }
-                  }
-
-                  val b = Button(this).apply {
-                      text = if (drawing) "■ PARAR" else "▶ DESENHAR"
-                      setBackgroundColor(Color.parseColor(if (drawing) "#E6B3261E" else "#E61B7F3B"))
-                      setTextColor(Color.WHITE)
-                      setOnClickListener {
-                          closeMenu()
-                          if (drawing) stopDrawing() else startDrawing()
-                      }
-                  }
-
-                  val box = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setBackgroundColor(Color.parseColor("#CC0F172A"))
-                      setPadding(16, 16, 16, 16)
-                      addView(areaBtn)
-                      addView(b)
-                  }
-
-                  val mLp = menuLp ?: overlayParams(
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      Gravity.TOP or Gravity.START,
-                      24,
-                      220
-                  )
-                  val dm = resources.displayMetrics
-                  val btnW = menuBtn?.width ?: 120
-                  val initX = if (mLp.x + btnW + 360 <= dm.widthPixels) mLp.x + btnW + 12 else maxOf(12, mLp.x - 320)
-                  val dLp = overlayParams(
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      Gravity.TOP or Gravity.START,
-                      initX,
-                      mLp.y
-                  )
-
-                  manager.addView(box, dLp)
-                  drawerView = box
-                  drawerLp = dLp
-                  drawBtn = b
-                  menuOpen = true
-              }
-
-              private fun closeMenu() {
-                  val manager = wm ?: return
-                  drawerView?.let {
-                      try { manager.removeView(it) } catch (_: Exception) {}
-                  }
-                  drawerView = null
-                  drawerLp = null
-                  drawBtn = null
-                  menuOpen = false
-              }
-
-              private fun pickArea() {
-                  if (areaView != null) return
-                  val manager = wm ?: return
-                  val v = AreaView(this) { r ->
-                      main.post {
-                          areaView?.let {
-                              try { manager.removeView(it) } catch (_: Exception) {}
-                          }
-                          areaView = null
-                          if (r != null) {
-                              area = r
-                              saveArea(r)
-                              Toast.makeText(this, "Area salva! Abra o menu e toque em ▶ DESENHAR", Toast.LENGTH_LONG).show()
-                          } else {
-                              Toast.makeText(this, "Area muito pequena, tente de novo", Toast.LENGTH_SHORT).show()
-                          }
-                      }
-                  }
-                  val lp = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.MATCH_PARENT,
-                      WindowManager.LayoutParams.MATCH_PARENT,
-                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                      PixelFormat.TRANSLUCENT
-                  )
-                  manager.addView(v, lp)
-                  areaView = v
-              }
-
-              private fun startDrawing() {
-                  val bmp = Shared.bitmap
-                  if (bmp == null) {
-                      Toast.makeText(this, "Escolha uma imagem no app primeiro", Toast.LENGTH_LONG).show()
-                      return
-                  }
-                  drawing = true
-                  stopFlag = false
-                  menuBtn?.apply {
-                      text = "■"
-                      setBackgroundColor(Color.parseColor("#E6B3261E"))
-                  }
-                  val dm = resources.displayMetrics
-                  val target = area ?: RectF(
-                      dm.widthPixels * 0.04f, dm.heightPixels * 0.11f,
-                      dm.widthPixels * 0.96f, dm.heightPixels * 0.89f
-                  )
-                  Thread {
-                      val strokes = Tracer.strokes(bmp, Shared.sensitivity, Shared.photoMode, Shared.minStrokeLen)
-                      if (strokes.isEmpty()) {
-                          main.post {
-                              Toast.makeText(this, "Nao achei linhas na imagem", Toast.LENGTH_LONG).show()
-                              finish()
-                          }
-                          return@Thread
-                      }
-                      var minX = Float.MAX_VALUE
-                      var minY = Float.MAX_VALUE
-                      var maxX = -Float.MAX_VALUE
-                      var maxY = -Float.MAX_VALUE
-                      for (s in strokes) {
-                          for (v in s.x) { if (v < minX) minX = v; if (v > maxX) maxX = v }
-                          for (v in s.y) { if (v < minY) minY = v; if (v > maxY) maxY = v }
-                      }
-                      val bw = maxOf(1f, maxX - minX)
-                      val bh = maxOf(1f, maxY - minY)
-                      var list: List<Stroke> = strokes
-                      if (Shared.skipBig) {
-                          val limit = 0.35f * maxOf(bw, bh)
-                          val menores = strokes.filter { strokeLength(it) <= limit }
-                          if (menores.isNotEmpty()) list = menores
-                      }
-                      val sc = minOf(target.width() * 0.96f / bw, target.height() * 0.96f / bh)
-                      val ox = target.centerX() - (minX + maxX) / 2f * sc
-                      val oy = target.centerY() - (minY + maxY) / 2f * sc
-                      main.post { drawNext(list, 0, sc, ox, oy) }
-                  }.start()
-              }
-
-              private fun strokeLength(s: Stroke): Float {
-                  var l = 0f
-                  for (k in 1 until s.x.size) {
-                      val dx = s.x[k] - s.x[k - 1]
-                      val dy = s.y[k] - s.y[k - 1]
-                      l += sqrt(dx * dx + dy * dy)
-                  }
-                  return l
-              }
-
-              private fun stopDrawing() {
-                  stopFlag = true
-                  finish()
-              }
-
-              private fun finish() {
-                  drawing = false
-                  menuBtn?.apply {
-                      text = "☰"
-                      setBackgroundColor(Color.parseColor("#D9111827"))
-                  }
-                  drawBtn?.apply {
-                      text = "▶ DESENHAR"
-                      setBackgroundColor(Color.parseColor("#E61B7F3B"))
-                  }
-              }
-
-              private fun drawNext(s: List<Stroke>, i: Int, sc: Float, ox: Float, oy: Float) {
-                  if (stopFlag || i >= s.size) { finish(); return }
-                  drawBtn?.text = "■ ${i + 1}/${s.size}"
-                  val st = s[i]
-                  val n = st.x.size
-                  val p = Path()
-                  p.moveTo(ox + st.x[0] * sc, oy + st.y[0] * sc)
-                  var len = 0f
-                  for (k in 1 until n) {
-                      val dx = (st.x[k] - st.x[k - 1]) * sc
-                      val dy = (st.y[k] - st.y[k - 1]) * sc
-                      len += sqrt(dx * dx + dy * dy)
-                  }
-                  if (n == 2) {
-                      p.lineTo(ox + st.x[1] * sc, oy + st.y[1] * sc)
-                  } else {
-                      for (k in 1 until n - 1) {
-                          val mx = (st.x[k] + st.x[k + 1]) / 2f
-                          val my = (st.y[k] + st.y[k + 1]) / 2f
-                          p.quadTo(ox + st.x[k] * sc, oy + st.y[k] * sc, ox + mx * sc, oy + my * sc)
-                      }
-                      p.lineTo(ox + st.x[n - 1] * sc, oy + st.y[n - 1] * sc)
-                  }
-                  val dur = (len / Shared.speed).toLong().coerceIn(120L, 20000L)
-                  val g = GestureDescription.Builder()
-                      .addStroke(GestureDescription.StrokeDescription(p, 0, dur)).build()
-                  val delay = Shared.strokeDelayMs.coerceIn(10L, 500L)
-                  val next = Runnable { drawNext(s, i + 1, sc, ox, oy) }
-                  val ok = dispatchGesture(g, object : GestureResultCallback() {
-                      override fun onCompleted(d: GestureDescription?) { main.postDelayed(next, delay) }
-                      override fun onCancelled(d: GestureDescription?) { main.postDelayed(next, delay) }
-                  }, null)
-                  if (!ok) finish()
-              }
-
-              override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
-              override fun onInterrupt() { stopFlag = true; finish() }
-              override fun onDestroy() {
-                  closeMenu()
-                  areaView?.let {
-                      try { wm?.removeView(it) } catch (_: Exception) {}
-                  }
-                  menuBtn?.let {
-                      try { wm?.removeView(it) } catch (_: Exception) {}
-                  }
-                  super.onDestroy()
-              }
-          }
-          EOF_8
-          cat > app/src/main/java/com/autodesenho/MainActivity.kt <<'EOF_9'
-          package com.autodesenho
-
-          import android.app.Activity
-          import android.content.Intent
-          import android.graphics.Bitmap
-          import android.graphics.BitmapFactory
-          import android.graphics.Canvas
-          import android.graphics.Color
-          import android.graphics.Paint
-          import android.graphics.Path
-          import android.os.Bundle
-          import android.provider.Settings
-          import android.widget.*
-          import kotlin.math.min
-
-          class PreviewView(ctx: android.content.Context) : android.view.View(ctx) {
-              private var strokes: List<Stroke> = emptyList()
-              private var srcW = 1f
-              private var srcH = 1f
-              private val bgPaint = Paint().apply { color = Color.parseColor("#111827") }
-              private val strokePaint = Paint().apply {
-                  color = Color.parseColor("#22C55E")
-                  style = Paint.Style.STROKE
-                  strokeWidth = 3f
-                  strokeCap = Paint.Cap.ROUND
-                  strokeJoin = Paint.Join.ROUND
-                  isAntiAlias = true
-              }
-
-              fun setStrokes(list: List<Stroke>, w: Int, h: Int) {
-                  strokes = list
-                  srcW = maxOf(1, w).toFloat()
-                  srcH = maxOf(1, h).toFloat()
-                  invalidate()
-              }
-
-              override fun onDraw(c: Canvas) {
-                  c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-                  if (strokes.isEmpty()) return
-                  val pad = 16f
-                  val usableW = maxOf(1f, width - pad * 2f)
-                  val usableH = maxOf(1f, height - pad * 2f)
-                  val scale = min(usableW / srcW, usableH / srcH)
-                  val ox = (width - srcW * scale) / 2f
-                  val oy = (height - srcH * scale) / 2f
-                  for (s in strokes) {
-                      if (s.x.size < 2) continue
-                      val p = Path()
-                      p.moveTo(ox + s.x[0] * scale, oy + s.y[0] * scale)
-                      for (i in 1 until s.x.size) {
-                          p.lineTo(ox + s.x[i] * scale, oy + s.y[i] * scale)
-                      }
-                      c.drawPath(p, strokePaint)
-                  }
-              }
-          }
-
-          class MainActivity : Activity() {
-              private val PICK = 1
-              private var previewView: PreviewView? = null
-              private var previewInfo: TextView? = null
-
-              override fun onCreate(b: Bundle?) {
-                  super.onCreate(b)
-                  val scroll = ScrollView(this)
-                  val l = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(42, 42, 42, 64)
-                  }
-
-                  val info = TextView(this).apply {
-                      text = "1) Ative 'Auto Desenho' em Acessibilidade\n2) Escolha a imagem e veja a previa\n3) Abra o Ibis Paint/jogo e selecione o pincel fino\n4) Arraste o botao ☰ onde quiser, abra o menu e marque a ÁREA\n5) Abra o menu e toque em ▶ DESENHAR. Toque em ■ para parar."
-                  }
-
-                  val b1 = Button(this).apply {
-                      text = "Ativar acessibilidade"
-                      setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                  }
-
-                  val b2 = Button(this).apply {
-                      text = "Escolher imagem"
-                      setOnClickListener {
-                          startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, PICK)
-                      }
-                  }
-
-                  val cb = CheckBox(this).apply {
-                      text = "Modo foto (detectar bordas). Desmarcado = desenho de linhas"
-                      setOnCheckedChangeListener { _, c ->
-                          Shared.photoMode = c
-                          refreshPreview()
-                      }
-                  }
-
-                  val cb2 = CheckBox(this).apply {
-                      text = "Ignorar bordas grandes (desenha só linhas curtas)"
-                      isChecked = false
-                      setOnCheckedChangeListener { _, c ->
-                          Shared.skipBig = c
-                          refreshPreview()
-                      }
-                  }
-
-                  val sensLabel = TextView(this).apply { text = "Sensibilidade: ${Shared.sensitivity}" }
-                  val sb = SeekBar(this).apply {
-                      max = 200
-                      progress = Shared.sensitivity
-                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                              Shared.sensitivity = p
-                              sensLabel.text = "Sensibilidade: $p"
-                              refreshPreview()
-                          }
-                          override fun onStartTrackingTouch(s: SeekBar?) {}
-                          override fun onStopTrackingTouch(s: SeekBar?) {}
-                      })
-                  }
-
-                  val minLenLabel = TextView(this).apply { text = "Tamanho minimo do traco: ${Shared.minStrokeLen.toInt()}px" }
-                  val minLenBar = SeekBar(this).apply {
-                      max = 40
-                      progress = Shared.minStrokeLen.toInt().coerceIn(2, 40)
-                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                              val v = p.coerceAtLeast(2).toFloat()
-                              Shared.minStrokeLen = v
-                              minLenLabel.text = "Tamanho minimo do traco: ${v.toInt()}px"
-                              refreshPreview()
-                          }
-                          override fun onStartTrackingTouch(s: SeekBar?) {}
-                          override fun onStopTrackingTouch(s: SeekBar?) {}
-                      })
-                  }
-
-                  val delayLabel = TextView(this).apply { text = "Pausa entre tracos: ${Shared.strokeDelayMs}ms" }
-                  val delayBar = SeekBar(this).apply {
-                      max = 230
-                      progress = (Shared.strokeDelayMs - 20L).toInt().coerceIn(0, 230)
-                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                              val ms = 20L + p.toLong()
-                              Shared.strokeDelayMs = ms
-                              delayLabel.text = "Pausa entre tracos: ${ms}ms"
-                          }
-                          override fun onStartTrackingTouch(s: SeekBar?) {}
-                          override fun onStopTrackingTouch(s: SeekBar?) {}
-                      })
-                  }
-
-                  val spLabel = TextView(this).apply { text = "Velocidade do traco: 20%" }
-                  val sp = SeekBar(this).apply {
-                      max = 100
-                      progress = 20
-                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                              Shared.speed = 0.1f + p / 100f * 0.9f
-                              spLabel.text = "Velocidade do traco: $p%"
-                          }
-                          override fun onStartTrackingTouch(s: SeekBar?) {}
-                          override fun onStopTrackingTouch(s: SeekBar?) {}
-                      })
-                  }
-
-                  val pInfo = TextView(this).apply {
-                      text = "Previa: nenhuma imagem selecionada"
-                      setPadding(0, 16, 0, 8)
-                  }
-                  val pView = PreviewView(this).apply {
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          360
+              fun correct(input: String): CorrectionResult {
+                  val raw = input.trim()
+                  if (raw.isEmpty()) {
+                      return CorrectionResult(
+                          correctedText = "",
+                          details = "Digite ou cole um texto para corrigir.",
+                          changeCount = 0
                       )
                   }
 
-                  previewInfo = pInfo
-                  previewView = pView
+                  val notes = mutableListOf<String>()
+                  var text = raw
 
-                  l.addView(info)
-                  l.addView(b1)
-                  l.addView(b2)
-                  l.addView(cb)
-                  l.addView(cb2)
-                  l.addView(sensLabel)
-                  l.addView(sb)
-                  l.addView(minLenLabel)
-                  l.addView(minLenBar)
-                  l.addView(delayLabel)
-                  l.addView(delayBar)
-                  l.addView(spLabel)
-                  l.addView(sp)
-                  l.addView(pInfo)
-                  l.addView(pView)
-
-                  scroll.addView(l)
-                  setContentView(scroll)
-                  refreshPreview()
-              }
-
-              private fun refreshPreview() {
-                  val bmp = Shared.bitmap
-                  if (bmp == null) {
-                      previewInfo?.text = "Previa: escolha uma imagem para ver os tracos"
-                      previewView?.setStrokes(emptyList(), 1, 1)
-                      return
+                  // 1. Limpeza de espacos duplicados e espacos antes de pontuacao
+                  val cleanSpaces = text
+                      .replace(Regex("[ \\t]{2,}"), " ")
+                      .replace(Regex("\\s+([.,!?;:])"), "$1")
+                      .replace(Regex("([.,!?;:])([A-Za-zÀ-ÿ])")) { m -> "${m.groupValues[1]} ${m.groupValues[2]}" }
+                  if (cleanSpaces != text) {
+                      text = cleanSpaces
+                      notes.add("• Espaçamento e pontuação ajustados.")
                   }
-                  previewInfo?.text = "Previa: calculando tracos..."
-                  Thread {
-                      val list = Tracer.strokes(bmp, Shared.sensitivity, Shared.photoMode, Shared.minStrokeLen)
-                      runOnUiThread {
-                          previewInfo?.text = "Previa: ${list.size} tracos detectados"
-                          previewView?.setStrokes(list, bmp.width, bmp.height)
+
+                  // 2. Correcoes de palavras e expressoes
+                  for ((regex, replacement) in wordFixes) {
+                      val (target, reason) = replacement
+                      if (regex.containsMatchIn(text)) {
+                          val updated = regex.replace(text) { match ->
+                              matchCase(match.value, target)
+                          }
+                          if (updated != text) {
+                              text = updated
+                              notes.add("• $reason")
+                          }
                       }
-                  }.start()
+                  }
+
+                  // 3. Maiuscula no inicio de frase e apos ponto final / interrogacao / exclamacao
+                  val capStart = capitalizeSentences(text)
+                  if (capStart != text) {
+                      text = capStart
+                      notes.add("• Letras maiúsculas aplicadas no início de frases.")
+                  }
+
+                  // 4. Pontuacao final quando parece frase declarativa longa sem sinal
+                  val lastChar = text.last()
+                  if (lastChar.isLetterOrDigit() && text.split(Regex("\\s+")).size >= 3) {
+                      text = "$text."
+                      notes.add("• Ponto final adicionado ao encerrar a frase.")
+                  }
+
+                  val distinctNotes = notes.distinct()
+                  val detailBuilder = StringBuilder()
+                  if (distinctNotes.isEmpty()) {
+                      detailBuilder.append("Seu texto já está bem escrito e sem ajustes necessários.")
+                  } else {
+                      detailBuilder.append("Alterações aplicadas (${distinctNotes.size}):\n")
+                      distinctNotes.forEach { detailBuilder.append(it).append('\n') }
+                  }
+
+                  return CorrectionResult(
+                      correctedText = text.trim(),
+                      details = detailBuilder.toString().trim(),
+                      changeCount = distinctNotes.size
+                  )
               }
 
-              override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
-                  super.onActivityResult(rc, res, data)
-                  val uri = data?.data ?: return
-                  if (rc != PICK || res != RESULT_OK) return
-                  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                  contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
-                  var ss = 1
-                  while (maxOf(bounds.outWidth, bounds.outHeight) / ss > 1400) ss *= 2
-                  val opts = BitmapFactory.Options().apply { inSampleSize = ss }
-                  val raw = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, opts) } ?: return
-                  val s = 600f / maxOf(raw.width, raw.height)
-                  Shared.bitmap = Bitmap.createScaledBitmap(
-                      raw,
-                      (raw.width * s).toInt().coerceAtLeast(10),
-                      (raw.height * s).toInt().coerceAtLeast(10),
-                      true
-                  )
-                  Toast.makeText(this, "Imagem carregada!", Toast.LENGTH_SHORT).show()
-                  refreshPreview()
+              private fun matchCase(original: String, replacement: String): String {
+                  if (original.isEmpty()) return replacement
+                  return when {
+                      original.all { it.isUpperCase() } -> replacement.uppercase(Locale("pt", "BR"))
+                      original.first().isUpperCase() -> replacement.replaceFirstChar { it.titlecase(Locale("pt", "BR")) }
+                      else -> replacement.lowercase(Locale("pt", "BR"))
+                  }
+              }
+
+              private fun capitalizeSentences(str: String): String {
+                  val chars = str.toCharArray()
+                  var capitalizeNext = true
+                  for (i in chars.indices) {
+                      val c = chars[i]
+                      if (capitalizeNext && c.isLetter()) {
+                          chars[i] = c.titlecaseChar()
+                          capitalizeNext = false
+                      } else if (c == '.' || c == '!' || c == '?' || c == '\n') {
+                          capitalizeNext = true
+                      }
+                  }
+                  return String(chars)
               }
           }
-          EOF_9
+          EOF_5
+          cat > app/src/main/java/com/corretorresponde/KnowledgeEngine.kt <<'EOF_6'
+          package com.corretorresponde
+
+          import java.text.DecimalFormat
+          import java.util.Locale
+          import kotlin.math.abs
+          import kotlin.math.pow
+          import kotlin.math.sqrt
+
+          object KnowledgeEngine {
+
+              private val facts: List<Pair<List<String>, String>> = listOf(
+                  listOf("capital do brasil", "qual a capital do brasil") to "A capital do Brasil é Brasília.",
+                  listOf("quem descobriu o brasil") to "Tradicionalmente atribui-se a Pedro Álvares Cabral em 22 de abril de 1500, com presença anterior de povos indígenas no território.",
+                  listOf("quantos estados tem o brasil", "quantos estados o brasil tem") to "O Brasil tem 26 estados e 1 Distrito Federal (27 unidades federativas).",
+                  listOf("maior planeta", "qual o maior planeta") to "Júpiter é o maior planeta do Sistema Solar.",
+                  listOf("planeta mais proximo do sol", "qual o planeta mais proximo do sol") to "Mercúrio é o planeta mais próximo do Sol.",
+                  listOf("quantos planetas tem o sistema solar") to "O Sistema Solar tem 8 planetas principais: Mercúrio, Vênus, Terra, Marte, Júpiter, Saturno, Urano e Netuno.",
+                  listOf("agua ferve", "temperatura de ebulicao da agua") to "Ao nível do mar, a água pura ferve a 100 °C.",
+                  listOf("formula da agua", "qual a formula da agua") to "A fórmula química da água é H₂O (dois átomos de hidrogênio e um de oxigênio).",
+                  listOf("velocidade da luz") to "No vácuo, a velocidade da luz é de aproximadamente 299.792 km/s (cerca de 300.000 km/s).",
+                  listOf("quantos segundos tem um dia", "quantos segundos tem 1 dia") to "Um dia tem 86.400 segundos (24h × 60min × 60s).",
+                  listOf("quantas horas tem um dia", "quantas horas tem 1 dia") to "Um dia tem 24 horas.",
+                  listOf("quantos minutos tem uma hora", "quantas horas tem 60 minutos") to "Uma hora tem 60 minutos.",
+                  listOf("maior oceano", "qual o maior oceano") to "O Oceano Pacífico é o maior oceano da Terra.",
+                  listOf("o que e fotossintese", "oque e fotossintese", "fotossintese") to "Fotossíntese é o processo pelo qual plantas, algas e algumas bactérias usam luz solar, água e gás carbônico para produzir energia e liberar oxigênio.",
+                  listOf("o que e gravidade", "gravidade") to "Gravidade é a força de atração entre corpos que possuem massa.",
+                  listOf("maior animal do mundo", "maior animal que ja existiu") to "A baleia-azul é o maior animal conhecido que já existiu na Terra.",
+                  listOf("o que e um atomo", "atomo") to "O átomo é a unidade básica da matéria, formado por prótons e nêutrons no núcleo e elétrons ao redor.",
+                  listOf("quem pintou a monalisa", "quem pintou monalisa") to "A Mona Lisa foi pintada por Leonardo da Vinci.",
+                  listOf("quantos ossos tem o corpo humano") to "O corpo humano adulto tem, em média, 206 ossos.",
+                  listOf("o que e inteligencia artificial", "o que e ia") to "Inteligência artificial é a área da ciência da computação voltada a sistemas capazes de executar tarefas que normalmente exigem inteligência humana, como reconhecer padrões, responder perguntas e resolver problemas."
+              )
+
+              fun answer(query: String): String {
+                  val clean = query.trim()
+                  if (clean.isEmpty()) return "Digite uma conta (ex.: 1 + 1) ou uma pergunta conhecida."
+
+                  // 1. Tenta resolver porcentagem direta: "15% de 200"
+                  val pctMatch = Regex("(\\d+(?:[.,]\\d+)?)\\s*%\\s*(?:de|do|da)\\s*(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
+                      .find(clean)
+                  if (pctMatch != null) {
+                      val pct = pctMatch.groupValues[1].replace(',', '.').toDoubleOrNull()
+                      val base = pctMatch.groupValues[2].replace(',', '.').toDoubleOrNull()
+                      if (pct != null && base != null) {
+                          return "${formatNum(pct)}% de ${formatNum(base)} é ${formatNum((pct / 100.0) * base)}."
+                      }
+                  }
+
+                  // 2. Tenta resolver raiz quadrada: "raiz de 144" ou "raiz quadrada de 81"
+                  val sqrtMatch = Regex("raiz(?:\\s+quadrada)?\\s+(?:de\\s+)?(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
+                      .find(clean)
+                  if (sqrtMatch != null) {
+                      val n = sqrtMatch.groupValues[1].replace(',', '.').toDoubleOrNull()
+                      if (n != null && n >= 0.0) {
+                          return "A raiz quadrada de ${formatNum(n)} é ${formatNum(sqrt(n))}."
+                      }
+                  }
+
+                  // 3. Tenta resolver expressao matematica (+, -, *, /, x, ^, parenteses)
+                  val mathExpr = extractMathExpression(clean)
+                  if (mathExpr != null) {
+                      val evaluated = evalMath(mathExpr)
+                      if (evaluated != null && !evaluated.isNaN() && !evaluated.isInfinite()) {
+                          return "Resultado de $mathExpr = ${formatNum(evaluated)}"
+                      }
+                  }
+
+                  // 4. Busca em perguntas conhecidas
+                  val norm = normalize(clean)
+                  for ((keys, reply) in facts) {
+                      if (keys.any { k -> norm == normalize(k) || norm.contains(normalize(k)) }) {
+                          return reply
+                      }
+                  }
+
+                  return "Ainda não tenho essa resposta na base conhecida deste app offline. Tente contas matemáticas (como '1 + 1', '20 * 5') ou perguntas gerais conhecidas (capitais, planetas, ciências, história e definições)."
+              }
+
+              private fun normalize(s: String): String {
+                  val decomposed = java.text.Normalizer.normalize(s.lowercase(Locale("pt", "BR")), java.text.Normalizer.Form.NFD)
+                  return decomposed
+                      .replace(Regex("[\\p{InCombiningDiacriticalMarks}]"), "")
+                      .replace(Regex("[^a-z0-9 ]"), " ")
+                      .replace(Regex("\\s+"), " ")
+                      .trim()
+              }
+
+              private fun formatNum(v: Double): String {
+                  if (abs(v - v.toLong()) < 1e-9) {
+                      return v.toLong().toString()
+                  }
+                  val df = DecimalFormat("#.######")
+                  return df.format(v)
+              }
+
+              private fun extractMathExpression(text: String): String? {
+                  val candidate = text
+                      .lowercase(Locale("pt", "BR"))
+                      .replace("mais", "+")
+                      .replace("menos", "-")
+                      .replace("vezes", "*")
+                      .replace("por", "/")
+                      .replace("dividido", "/")
+                      .replace(',', '.')
+                      .replace('x', '*')
+                      .replace('×', '*')
+                      .replace('÷', '/')
+                      .replace(Regex("[^0-9+\\-*/().^ ]"), " ")
+                      .replace(Regex("\\s+"), "")
+                      .trim()
+
+                  if (candidate.isEmpty()) return null
+                  val hasDigit = candidate.any { it.isDigit() }
+                  val hasOp = candidate.any { it in "+-*/^" }
+                  return if (hasDigit && hasOp) candidate else null
+              }
+
+              // Parser recursivo simples para expressoes matematicas
+              private fun evalMath(expr: String): Double? {
+                  return try {
+                      val parser = object {
+                          var pos = 0
+                          fun parse(): Double {
+                              val v = parseAddSub()
+                              if (pos < expr.length) throw IllegalArgumentException("Unexpected char")
+                              return v
+                          }
+                          fun parseAddSub(): Double {
+                              var v = parseMulDiv()
+                              while (pos < expr.length) {
+                                  when (expr[pos]) {
+                                      '+' -> { pos++; v += parseMulDiv() }
+                                      '-' -> { pos++; v -= parseMulDiv() }
+                                      else -> return v
+                                  }
+                              }
+                              return v
+                          }
+                          fun parseMulDiv(): Double {
+                              var v = parsePower()
+                              while (pos < expr.length) {
+                                  when (expr[pos]) {
+                                      '*' -> { pos++; v *= parsePower() }
+                                      '/' -> {
+                                          pos++
+                                          val d = parsePower()
+                                          if (d == 0.0) throw ArithmeticException("Division by zero")
+                                          v /= d
+                                      }
+                                      else -> return v
+                                  }
+                              }
+                              return v
+                          }
+                          fun parsePower(): Double {
+                              var base = parseUnary()
+                              if (pos < expr.length && expr[pos] == '^') {
+                                  pos++
+                                  val exp = parsePower()
+                                  base = base.pow(exp)
+                              }
+                              return base
+                          }
+                          fun parseUnary(): Double {
+                              if (pos < expr.length && expr[pos] == '+') { pos++; return parseUnary() }
+                              if (pos < expr.length && expr[pos] == '-') { pos++; return -parseUnary() }
+                              return parsePrimary()
+                          }
+                          fun parsePrimary(): Double {
+                              if (pos < expr.length && expr[pos] == '(') {
+                                  pos++
+                                  val v = parseAddSub()
+                                  if (pos < expr.length && expr[pos] == ')') pos++
+                                  return v
+                              }
+                              val start = pos
+                              while (pos < expr.length && (expr[pos].isDigit() || expr[pos] == '.')) pos++
+                              if (start == pos) throw IllegalArgumentException("Number expected")
+                              return expr.substring(start, pos).toDouble()
+                          }
+                      }
+                      parser.parse()
+                  } catch (_: Exception) {
+                      null
+                  }
+              }
+          }
+          EOF_6
+          cat > app/src/main/java/com/corretorresponde/MainActivity.kt <<'EOF_7'
+          package com.corretorresponde
+
+          import android.app.Activity
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.Context
+          import android.graphics.Color
+          import android.os.Bundle
+          import android.view.View
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+
+          class MainActivity : Activity() {
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val root = ScrollView(this).apply {
+                      setBackgroundColor(Color.parseColor("#F8FAFC"))
+                  }
+
+                  val container = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(40, 40, 40, 64)
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "Corretor & Responde"
+                      textSize = 24f
+                      setTextColor(Color.parseColor("#0F172A"))
+                      setPadding(0, 0, 0, 8)
+                  }
+
+                  val subtitle = TextView(this).apply {
+                      text = "Corrige seu texto e já copia o resultado final, além de responder contas e perguntas conhecidas."
+                      textSize = 14f
+                      setTextColor(Color.parseColor("#475569"))
+                      setPadding(0, 0, 0, 24)
+                  }
+
+                  val tabCorrector = Button(this).apply {
+                      text = "1. Corretor de Texto"
+                      setBackgroundColor(Color.parseColor("#0F766E"))
+                      setTextColor(Color.WHITE)
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          rightMargin = 8
+                      }
+                  }
+
+                  val tabAsk = Button(this).apply {
+                      text = "2. Contas e Perguntas"
+                      setBackgroundColor(Color.parseColor("#CBD5E1"))
+                      setTextColor(Color.parseColor("#0F172A"))
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          leftMargin = 8
+                      }
+                  }
+
+                  val tabBar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      setPadding(0, 0, 0, 24)
+                      addView(tabCorrector)
+                      addView(tabAsk)
+                  }
+
+                  // --- MODO 1: CORRETOR DE TEXTO ---
+                  val correctorBox = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                  }
+
+                  val inputText = EditText(this).apply {
+                      hint = "Escreva ou cole aqui o texto para corrigir..."
+                      minLines = 4
+                      maxLines = 8
+                      setBackgroundColor(Color.WHITE)
+                      setTextColor(Color.parseColor("#0F172A"))
+                      setPadding(24, 24, 24, 24)
+                  }
+
+                  val fixAndCopyBtn = Button(this).apply {
+                      text = "Corrigir e copiar texto"
+                      setBackgroundColor(Color.parseColor("#0F766E"))
+                      setTextColor(Color.WHITE)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 16 }
+                  }
+
+                  val correctedLabel = TextView(this).apply {
+                      text = "Texto corrigido (copiado automaticamente):"
+                      textSize = 14f
+                      setTextColor(Color.parseColor("#0F766E"))
+                      setPadding(0, 24, 0, 8)
+                  }
+
+                  val correctedOutput = EditText(this).apply {
+                      hint = "O texto corrigido aparecerá aqui..."
+                      minLines = 3
+                      setBackgroundColor(Color.parseColor("#ECFDF5"))
+                      setTextColor(Color.parseColor("#064E3B"))
+                      setPadding(24, 24, 24, 24)
+                  }
+
+                  val copyAgainBtn = Button(this).apply {
+                      text = "Copiar novamente"
+                      setBackgroundColor(Color.parseColor("#1E293B"))
+                      setTextColor(Color.WHITE)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 12 }
+                  }
+
+                  val detailsOutput = TextView(this).apply {
+                      text = "Detalhes da correção aparecerão aqui."
+                      textSize = 14f
+                      setBackgroundColor(Color.WHITE)
+                      setTextColor(Color.parseColor("#334155"))
+                      setPadding(24, 24, 24, 24)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 16 }
+                  }
+
+                  fixAndCopyBtn.setOnClickListener {
+                      val res = TextCorrector.correct(inputText.text.toString())
+                      correctedOutput.setText(res.correctedText)
+                      detailsOutput.text = res.details
+                      if (res.correctedText.isNotEmpty()) {
+                          copyToClipboard("Texto corrigido", res.correctedText)
+                          Toast.makeText(this, "Texto corrigido e copiado!", Toast.LENGTH_SHORT).show()
+                      } else {
+                          Toast.makeText(this, "Digite um texto primeiro", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+
+                  copyAgainBtn.setOnClickListener {
+                      val current = correctedOutput.text.toString()
+                      if (current.isNotBlank()) {
+                          copyToClipboard("Texto corrigido", current)
+                          Toast.makeText(this, "Copiado para a área de transferência!", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+
+                  correctorBox.addView(inputText)
+                  correctorBox.addView(fixAndCopyBtn)
+                  correctorBox.addView(correctedLabel)
+                  correctorBox.addView(correctedOutput)
+                  correctorBox.addView(copyAgainBtn)
+                  correctorBox.addView(detailsOutput)
+
+                  // --- MODO 2: CONTAS E PERGUNTAS ---
+                  val askBox = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      visibility = View.GONE
+                  }
+
+                  val askInput = EditText(this).apply {
+                      hint = "Ex.: 1 + 1, 15% de 200, raiz de 144, capital do brasil..."
+                      minLines = 2
+                      maxLines = 5
+                      setBackgroundColor(Color.WHITE)
+                      setTextColor(Color.parseColor("#0F172A"))
+                      setPadding(24, 24, 24, 24)
+                  }
+
+                  val askBtn = Button(this).apply {
+                      text = "Responder"
+                      setBackgroundColor(Color.parseColor("#0284C7"))
+                      setTextColor(Color.WHITE)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 16 }
+                  }
+
+                  val askResult = TextView(this).apply {
+                      text = "A resposta aparecerá aqui."
+                      textSize = 16f
+                      setBackgroundColor(Color.WHITE)
+                      setTextColor(Color.parseColor("#0F172A"))
+                      setPadding(24, 24, 24, 24)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 20 }
+                  }
+
+                  val copyAnswerBtn = Button(this).apply {
+                      text = "Copiar resposta"
+                      setBackgroundColor(Color.parseColor("#1E293B"))
+                      setTextColor(Color.WHITE)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 12 }
+                  }
+
+                  askBtn.setOnClickListener {
+                      val ans = KnowledgeEngine.answer(askInput.text.toString())
+                      askResult.text = ans
+                  }
+
+                  copyAnswerBtn.setOnClickListener {
+                      val ans = askResult.text.toString()
+                      if (ans.isNotBlank()) {
+                          copyToClipboard("Resposta", ans)
+                          Toast.makeText(this, "Resposta copiada!", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+
+                  askBox.addView(askInput)
+                  askBox.addView(askBtn)
+                  askBox.addView(askResult)
+                  askBox.addView(copyAnswerBtn)
+
+                  // Alternar abas
+                  tabCorrector.setOnClickListener {
+                      correctorBox.visibility = View.VISIBLE
+                      askBox.visibility = View.GONE
+                      tabCorrector.setBackgroundColor(Color.parseColor("#0F766E"))
+                      tabCorrector.setTextColor(Color.WHITE)
+                      tabAsk.setBackgroundColor(Color.parseColor("#CBD5E1"))
+                      tabAsk.setTextColor(Color.parseColor("#0F172A"))
+                  }
+
+                  tabAsk.setOnClickListener {
+                      correctorBox.visibility = View.GONE
+                      askBox.visibility = View.VISIBLE
+                      tabAsk.setBackgroundColor(Color.parseColor("#0284C7"))
+                      tabAsk.setTextColor(Color.WHITE)
+                      tabCorrector.setBackgroundColor(Color.parseColor("#CBD5E1"))
+                      tabCorrector.setTextColor(Color.parseColor("#0F172A"))
+                  }
+
+                  container.addView(title)
+                  container.addView(subtitle)
+                  container.addView(tabBar)
+                  container.addView(correctorBox)
+                  container.addView(askBox)
+
+                  root.addView(container)
+                  setContentView(root)
+              }
+
+              private fun copyToClipboard(label: String, text: String) {
+                  val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                  val clip = ClipData.newPlainText(label, text)
+                  clipboard.setPrimaryClip(clip)
+              }
+          }
+          EOF_7
       - name: Icone personalizado
         run: |
           for f in icone.png icone.jpg icone.jpeg; do
@@ -1091,4 +739,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "apk-${{ github.run_number }}" proj/app/build/outputs/apk/debug/app-debug.apk --title "Auto Desenho APK ${{ github.run_number }}" --notes "APK pronto" --repo "${{ github.repository }}"
+          gh release create "apk-${{ github.run_number }}" proj/app/build/outputs/apk/debug/app-debug.apk --title "Corretor & Responde APK ${{ github.run_number }}" --notes "APK pronto" --repo "${{ github.repository }}"
