@@ -48,7 +48,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 34
                   versionCode = 1
-                  versionName = "2.0"
+                  versionName = "2.1"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -141,7 +141,6 @@ jobs:
           object TextCorrector {
 
               private val wordFixes: List<Pair<Regex, Pair<String, String>>> = listOf(
-                  // Saudacoes e expressoes cotidianas
                   Regex("\\bbom dia\\b", RegexOption.IGNORE_CASE) to ("Bom dia" to "Saudação formatada corretamente ('Bom dia')."),
                   Regex("\\bboa tarde\\b", RegexOption.IGNORE_CASE) to ("Boa tarde" to "Saudação formatada corretamente ('Boa tarde')."),
                   Regex("\\bboa noite\\b", RegexOption.IGNORE_CASE) to ("Boa noite" to "Saudação formatada corretamente ('Boa noite')."),
@@ -154,8 +153,6 @@ jobs:
                   Regex("\\bderepente\\b", RegexOption.IGNORE_CASE) to ("de repente" to "Separado corretamente em 'de repente'."),
                   Regex("\\ba gente\\b", RegexOption.IGNORE_CASE) to ("a gente" to "Grafia separada correta em 'a gente'."),
                   Regex("\\bagente\\b", RegexOption.IGNORE_CASE) to ("a gente" to "Separado corretamente em 'a gente' para indicar nós."),
-
-                  // Ortografia e acentuacao
                   Regex("\\bvoce\\b", RegexOption.IGNORE_CASE) to ("você" to "Acento circunflexo em 'você'."),
                   Regex("\\bvoces\\b", RegexOption.IGNORE_CASE) to ("vocês" to "Acento circunflexo em 'vocês'."),
                   Regex("\\btambem\\b", RegexOption.IGNORE_CASE) to ("também" to "Acento agudo em 'também'."),
@@ -206,8 +203,6 @@ jobs:
                   Regex("\\bmeses\\b", RegexOption.IGNORE_CASE) to ("meses" to "Grafia correta em 'meses'."),
                   Regex("\\bporque\\b", RegexOption.IGNORE_CASE) to ("porque" to "Grafia verificada em 'porque'."),
                   Regex("\\bpor que\\b", RegexOption.IGNORE_CASE) to ("por que" to "Grafia verificada em 'por que'."),
-
-                  // Girias e abreviacoes comuns de chat/jogo
                   Regex("\\bmt\\b", RegexOption.IGNORE_CASE) to ("muito" to "Abreviação expandida para 'muito'."),
                   Regex("\\btd\\b", RegexOption.IGNORE_CASE) to ("tudo" to "Abreviação expandida para 'tudo'."),
                   Regex("\\bpq\\b", RegexOption.IGNORE_CASE) to ("porque" to "Abreviação expandida para 'porque'."),
@@ -294,9 +289,9 @@ jobs:
               private fun matchCase(original: String, replacement: String): String {
                   if (original.isEmpty()) return replacement
                   return when {
-                      original.all { it.isUpperCase() } -> replacement.uppercase(Locale("pt", "BR"))
-                      original.first().isUpperCase() -> replacement.replaceFirstChar { it.titlecase(Locale("pt", "BR")) }
-                      else -> replacement.lowercase(Locale("pt", "BR"))
+                      original.all { it.isUpperCase() } -> replacement.uppercase(Locale("pt", "PT"))
+                      original.first().isUpperCase() -> replacement.replaceFirstChar { it.titlecase(Locale("pt", "PT")) }
+                      else -> replacement.lowercase(Locale("pt", "PT"))
                   }
               }
 
@@ -332,22 +327,18 @@ jobs:
           object KnowledgeEngine {
 
               private val facts: List<Pair<List<String>, String>> = listOf(
-                  // Pessoas e cultura pop
                   listOf("leonardo dicaprio", "quem e leonardo dicaprio") to "Leonardo DiCaprio é um ator e produtor norte-americano premiado com o Oscar, conhecido por filmes como Titanic, A Origem, O Lobo de Wall Street e O Regresso.",
                   listOf("quem pintou a monalisa", "quem pintou monalisa") to "A Mona Lisa foi pintada por Leonardo da Vinci.",
                   listOf("quem escreveu dom casmurro") to "Dom Casmurro foi escrito por Machado de Assis.",
                   listOf("quem criou o mario", "criador do mario") to "Mario foi criado por Shigeru Miyamoto na Nintendo.",
-
-                  // Brasil e geografia
                   listOf("capital do brasil", "qual a capital do brasil") to "A capital do Brasil é Brasília.",
+                  listOf("capital de portugal", "qual a capital de portugal") to "A capital de Portugal é Lisboa.",
                   listOf("quem descobriu o brasil", "descobrimento do brasil") to "Tradicionalmente atribui-se a chegada de Pedro Álvares Cabral ao Brasil em 22 de abril de 1500, com presença anterior de povos indígenas.",
                   listOf("quantos estados tem o brasil", "quantos estados o brasil tem") to "O Brasil possui 26 estados e 1 Distrito Federal (27 unidades federativas).",
                   listOf("maior estado do brasil") to "O maior estado do Brasil em área territorial é o Amazonas.",
                   listOf("menor estado do brasil") to "O menor estado do Brasil em área territorial é Sergipe.",
                   listOf("maior oceano", "qual o maior oceano") to "O Oceano Pacífico é o maior oceano da Terra.",
                   listOf("maior pais do mundo") to "A Rússia é o maior país do mundo em área territorial.",
-
-                  // Ciencias e astronomia
                   listOf("maior planeta", "qual o maior planeta") to "Júpiter é o maior planeta do Sistema Solar.",
                   listOf("planeta mais proximo do sol", "qual o planeta mais proximo do sol") to "Mercúrio é o planeta mais próximo do Sol.",
                   listOf("quantos planetas tem o sistema solar") to "O Sistema Solar tem 8 planetas principais: Mercúrio, Vênus, Terra, Marte, Júpiter, Saturno, Urano e Netuno.",
@@ -359,34 +350,30 @@ jobs:
                   listOf("o que e um atomo", "atomo") to "O átomo é a unidade básica da matéria, formado por prótons e nêutrons no núcleo e elétrons ao redor.",
                   listOf("quantos ossos tem o corpo humano") to "O corpo humano adulto possui, em média, 206 ossos.",
                   listOf("maior animal do mundo", "maior animal que ja existiu") to "A baleia-azul é o maior animal conhecido que já existiu na Terra.",
-
-                  // Tempo e tecnologia
                   listOf("quantos segundos tem um dia", "quantos segundos tem 1 dia") to "Um dia tem 86.400 segundos (24h × 60min × 60s).",
                   listOf("quantas horas tem um dia", "quantas horas tem 1 dia") to "Um dia tem 24 horas.",
                   listOf("quantos minutos tem uma hora") to "Uma hora tem 60 minutos.",
-                  listOf("o que e inteligencia artificial", "o que e ia") to "Inteligência artificial é a área da computação voltada a sistemas capazes de executar tarefas que costumam exigir inteligência humana, como reconhecer padrões, responder perguntas e resolver problemas."
+                  listOf("o que e inteligencia artificial", "o que e ia") to "Inteligência artificial é a área da ciência da computação voltada a sistemas capazes de executar tarefas que costumam exigir inteligência humana, como reconhecer padrões, responder perguntas e resolver problemas."
               )
 
               fun answer(query: String): String {
                   val clean = query.trim()
-                  if (clean.isEmpty()) return "Digite uma pergunta (ex.: que dia é hoje, 1 + 1, quem é Leonardo DiCaprio)."
+                  if (clean.isEmpty()) return "Escreva uma pergunta (ex.: que dia é hoje, 1 + 1, quem é Leonardo DiCaprio)."
 
                   val norm = normalize(clean)
 
-                  // 1. Data de hoje e hora atual do aparelho
                   if (norm.contains("que dia e hoje") || norm == "hoje" || norm.contains("data de hoje") || norm.contains("dia de hoje")) {
                       val today = LocalDate.now()
-                      val fmt = DateTimeFormatter.ofPattern("EEEE, dd 'de' MMMM 'de' yyyy", Locale("pt", "BR"))
+                      val fmt = DateTimeFormatter.ofPattern("EEEE, dd 'de' MMMM 'de' yyyy", Locale("pt", "PT"))
                       return "Hoje é ${today.format(fmt)}."
                   }
 
                   if (norm.contains("que horas sao") || norm.contains("que hora e") || norm == "horas" || norm == "hora") {
                       val now = LocalTime.now()
-                      val fmt = DateTimeFormatter.ofPattern("HH:mm", Locale("pt", "BR"))
+                      val fmt = DateTimeFormatter.ofPattern("HH:mm", Locale("pt", "PT"))
                       return "Agora são ${now.format(fmt)}."
                   }
 
-                  // 2. Porcentagem: "15% de 200"
                   val pctMatch = Regex("(\\d+(?:[.,]\\d+)?)\\s*%\\s*(?:de|do|da)\\s*(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
                       .find(clean)
                   if (pctMatch != null) {
@@ -397,7 +384,6 @@ jobs:
                       }
                   }
 
-                  // 3. Raiz quadrada: "raiz de 144"
                   val sqrtMatch = Regex("raiz(?:\\s+quadrada)?\\s+(?:de\\s+)?(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
                       .find(clean)
                   if (sqrtMatch != null) {
@@ -407,7 +393,6 @@ jobs:
                       }
                   }
 
-                  // 4. Calculos matematicos
                   val mathExpr = extractMathExpression(clean)
                   if (mathExpr != null) {
                       val evaluated = evalMath(mathExpr)
@@ -416,18 +401,17 @@ jobs:
                       }
                   }
 
-                  // 5. Base de perguntas conhecidas
                   for ((keys, reply) in facts) {
                       if (keys.any { k -> norm == normalize(k) || norm.contains(normalize(k)) }) {
                           return reply
                       }
                   }
 
-                  return "Não encontrei essa pergunta na base local deste app offline. Experimente perguntar a data de hoje, fazer cálculos (ex.: 1 + 1) ou perguntar sobre figuras, ciências, geografia ou história."
+                  return "Não encontrei essa pergunta na base local deste aplicativo offline. Experimente perguntar a data de hoje, fazer cálculos (ex.: 1 + 1) ou perguntar sobre figuras, ciências, geografia ou história."
               }
 
               private fun normalize(s: String): String {
-                  val decomposed = Normalizer.normalize(s.lowercase(Locale("pt", "BR")), Normalizer.Form.NFD)
+                  val decomposed = Normalizer.normalize(s.lowercase(Locale("pt", "PT")), Normalizer.Form.NFD)
                   return decomposed
                       .replace(Regex("[\\p{InCombiningDiacriticalMarks}]"), "")
                       .replace(Regex("[^a-z0-9 ]"), " ")
@@ -445,7 +429,7 @@ jobs:
 
               private fun extractMathExpression(text: String): String? {
                   val candidate = text
-                      .lowercase(Locale("pt", "BR"))
+                      .lowercase(Locale("pt", "PT"))
                       .replace("mais", "+")
                       .replace("menos", "-")
                       .replace("vezes", "*")
@@ -672,14 +656,14 @@ jobs:
                       text = "✕"
                       setTextColor(Color.WHITE)
                       setBackgroundColor(Color.parseColor("#334155"))
-                      setOnClickListener { closePanel() }
+                      setOnClickListener { main.post { closePanel() } }
                   }
 
                   header.addView(title)
                   header.addView(closeBtn)
 
                   val promptInput = EditText(this).apply {
-                      hint = "Digite texto p/ corrigir ou pergunta/conta..."
+                      hint = "Escreva texto p/ corrigir ou pergunta/conta..."
                       setTextColor(Color.WHITE)
                       setHintTextColor(Color.parseColor("#94A3B8"))
                       setBackgroundColor(Color.parseColor("#1E293B"))
@@ -693,7 +677,7 @@ jobs:
                   }
 
                   val resultBox = TextView(this).apply {
-                      text = "Pronto. Tudo que você corrigir já sai copiado."
+                      text = "Pronto. Tudo o que corrigir já fica copiado."
                       textSize = 14f
                       setTextColor(Color.parseColor("#E2E8F0"))
                       setBackgroundColor(Color.parseColor("#1E293B"))
@@ -747,7 +731,7 @@ jobs:
                       val typed = promptInput.text.toString().trim()
                       val sourceText = if (typed.isNotEmpty()) typed else readClipboardText()
                       if (sourceText.isNullOrBlank()) {
-                          resultBox.text = "Digite um texto ou copie algo antes de tocar em Corrigir."
+                          resultBox.text = "Escreva um texto ou copie algo antes de tocar em Corrigir."
                           return@setOnClickListener
                       }
                       val res = TextCorrector.correct(sourceText)
@@ -759,12 +743,12 @@ jobs:
                   readScreenBtn.setOnClickListener {
                       val captured = captureVisibleScreenText()
                       if (captured.isBlank()) {
-                          resultBox.text = "Não encontrei texto legível na tela atual."
+                          resultBox.text = "Não encontrei texto legível no ecrã atual."
                       } else {
                           val res = TextCorrector.correct(captured)
                           copyToClipboard("Tela corrigida", res.correctedText)
                           resultBox.text = "TEXTO LIDO E CORRIGIDO (COPIADO):\n${res.correctedText}\n\n${res.details}"
-                          Toast.makeText(this, "Texto da tela corrigido e copiado!", Toast.LENGTH_SHORT).show()
+                          Toast.makeText(this, "Texto do ecrã corrigido e copiado!", Toast.LENGTH_SHORT).show()
                       }
                   }
 
@@ -847,7 +831,7 @@ jobs:
               }
 
               override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-              override fun onInterrupt() { closePanel() }
+              override fun onInterrupt() { main.post { closePanel() } }
               override fun onDestroy() {
                   closePanel()
                   bubbleBtn?.let {
@@ -889,9 +873,9 @@ jobs:
                   }
 
                   val desc = TextView(this).apply {
-                      text = "1) Ative 'Corretor & Responde' em Acessibilidade para mostrar o botão flutuante ✦ por cima de qualquer app ou jogo.\n" +
-                          "2) Arraste o botão ✦ para onde quiser sem atrapalhar a tela.\n" +
-                          "3) Toque em ✦ para abrir o menu rápido: corrija e já copie seu texto, leia textos visíveis na tela para corrigir os dos outros ou faça perguntas e cálculos."
+                      text = "1) Ative 'Corretor & Responde' em Acessibilidade para mostrar o botão flutuante ✦ por cima de qualquer aplicação ou jogo.\n" +
+                          "2) Arraste o botão ✦ para onde quiser sem atrapalhar o ecrã.\n" +
+                          "3) Toque em ✦ para abrir o menu rápido: corrija e já copie o seu texto, leia textos visíveis no ecrã para corrigir os dos outros ou faça perguntas e cálculos."
                       textSize = 15f
                       setTextColor(Color.parseColor("#334155"))
                       setPadding(0, 20, 0, 28)
