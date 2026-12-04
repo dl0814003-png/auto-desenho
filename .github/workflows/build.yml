@@ -48,7 +48,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 34
                   versionCode = 1
-                  versionName = "1.0"
+                  versionName = "1.2"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -136,21 +136,23 @@ jobs:
               @Volatile var bitmap: Bitmap? = null
               @Volatile var sensitivity = 100
               @Volatile var photoMode = false
-              @Volatile var skipBig = true  // ignora bordas/tracos grandes
-              @Volatile var speed = 0.28f   // pixels por milissegundo (menor = mais lento)
+              @Volatile var skipBig = false
+              @Volatile var speed = 0.28f
+              @Volatile var strokeDelayMs = 45L
+              @Volatile var minStrokeLen = 8f
           }
 
           class Stroke(val x: FloatArray, val y: FloatArray)
 
           /**
-           * Desenho de linhas: acha o CENTRO de cada linha preta (afinamento Zhang-Suen),
-           * entao segue cada linha como um unico traco. Areas pretas grandes (pupilas) sao preenchidas.
+           * Desenho de linhas: acha o CENTRO de cada linha (afinamento Zhang-Suen),
+           * independente de a borda original ser fina ou grossa, evitando grade feia.
            */
           object Tracer {
               private val DX = intArrayOf(1, 0, -1, 0, 1, -1, -1, 1)
               private val DY = intArrayOf(0, 1, 0, -1, 1, 1, -1, -1)
 
-              fun strokes(src: Bitmap, sens: Int, photo: Boolean): List<Stroke> {
+              fun strokes(src: Bitmap, sens: Int, photo: Boolean, minLen: Float = Shared.minStrokeLen): List<Stroke> {
                   val w = src.width
                   val h = src.height
                   val px = IntArray(w * h)
@@ -177,104 +179,29 @@ jobs:
                   for (x in 0 until w) { orig[x] = false; orig[(h - 1) * w + x] = false }
                   for (y in 0 until h) { orig[y * w] = false; orig[y * w + w - 1] = false }
 
-                  val region = if (photo) IntArray(w * h) else blobRegions(orig, w, h)
-                  val line = BooleanArray(w * h) { orig[it] && region[it] == 0 }
+                  val line = orig.copyOf()
                   thin(line, w, h)
 
-                  val all = ArrayList<Stroke>()
-                  all.addAll(trace(line, w, h))
-                  all.addAll(fills(region, w, h))
-                  return order(all)
+                  val rawStrokes = trace(line, w, h).filter { s ->
+                      s.x.size >= 3 && strokeLen(s) >= minLen
+                  }
+                  return order(rawStrokes)
               }
 
-              /** Acha manchas pretas grossas (pupilas etc). Retorna mapa com id da mancha (0 = nenhuma). */
-              private fun blobRegions(orig: BooleanArray, w: Int, h: Int): IntArray {
-                  var cur = orig.copyOf()
-                  repeat(3) {
-                      val nxt = BooleanArray(w * h)
-                      for (y in 1 until h - 1) for (x in 1 until w - 1) {
-                          val i = y * w + x
-                          if (!cur[i]) continue
-                          var all = true
-                          loop@ for (dy in -1..1) for (dx in -1..1) {
-                              if (!cur[i + dy * w + dx]) { all = false; break@loop }
-                          }
-                          nxt[i] = all
-                      }
-                      cur = nxt
+              fun strokeLen(s: Stroke): Float {
+                  var total = 0f
+                  for (i in 1 until s.x.size) {
+                      total += hypot(s.x[i] - s.x[i - 1], s.y[i] - s.y[i - 1])
                   }
-                  val lab = IntArray(w * h)
-                  val stack = IntArray(w * h)
-                  var next = 0
-                  for (s in 0 until w * h) {
-                      if (!cur[s] || lab[s] != 0) continue
-                      var sp = 0
-                      val members = ArrayList<Int>()
-                      lab[s] = -1
-                      stack[sp++] = s
-                      while (sp > 0) {
-                          val i = stack[--sp]
-                          members.add(i)
-                          val x = i % w
-                          val y = i / w
-                          for (k in 0 until 4) {
-                              val nx = x + DX[k]
-                              val ny = y + DY[k]
-                              if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
-                              val j = ny * w + nx
-                              if (cur[j] && lab[j] == 0) { lab[j] = -1; stack[sp++] = j }
-                          }
-                      }
-                      if (members.size >= 40) {
-                          next++
-                          for (i in members) lab[i] = next
-                      } else {
-                          for (i in members) lab[i] = -2
-                      }
-                  }
-                  for (i in lab.indices) if (lab[i] < 0) lab[i] = 0
-                  repeat(3) {
-                      val prev = lab.copyOf()
-                      for (y in 1 until h - 1) for (x in 1 until w - 1) {
-                          val i = y * w + x
-                          if (prev[i] != 0 || !orig[i]) continue
-                          var found = 0
-                          loop@ for (dy in -1..1) for (dx in -1..1) {
-                              val l = prev[i + dy * w + dx]
-                              if (l != 0) { found = l; break@loop }
-                          }
-                          lab[i] = found
-                      }
-                  }
-                  return lab
+                  return total
               }
 
-              private fun fills(region: IntArray, w: Int, h: Int): List<Stroke> {
-                  val out = ArrayList<Stroke>()
-                  var y = 1
-                  while (y < h - 1) {
-                      var x = 0
-                      while (x < w) {
-                          val l = region[y * w + x]
-                          if (l == 0) { x++; continue }
-                          var e = x
-                          while (e + 1 < w && region[y * w + e + 1] == l) e++
-                          if (e - x >= 1) {
-                              out.add(Stroke(floatArrayOf(x.toFloat(), e.toFloat()), floatArrayOf(y.toFloat(), y.toFloat())))
-                          }
-                          x = e + 1
-                      }
-                      y += 2
-                  }
-                  return out
-              }
-
-              /** Zhang-Suen: afina as linhas para 1 pixel de largura (o centro da linha). */
+              /** Zhang-Suen: afina bordas finas e grossas para o centro de 1 pixel. */
               private fun thin(m: BooleanArray, w: Int, h: Int) {
                   val del = IntArray(w * h)
                   var changed = true
                   var guard = 0
-                  while (changed && guard < 100) {
+                  while (changed && guard < 180) {
                       changed = false
                       guard++
                       for (step in 0..1) {
@@ -325,7 +252,7 @@ jobs:
                   }
               }
 
-              /** Segue o esqueleto formando tracos longos e continuos. */
+              /** Segue o esqueleto formando tracos continuos sem emendas extras. */
               private fun trace(m: BooleanArray, w: Int, h: Int): List<Stroke> {
                   val vis = BooleanArray(w * h)
                   val paths = ArrayList<IntArray>()
@@ -364,21 +291,6 @@ jobs:
                           vis[cur] = true
                           out.add(cur)
                       }
-                      // fecha a emenda com um pixel ja desenhado vizinho
-                      val ex = cur % w
-                      val ey = cur / w
-                      for (k in 0 until 8) {
-                          val nx = ex + DX[k]
-                          val ny = ey + DY[k]
-                          if (nx < 1 || ny < 1 || nx >= w - 1 || ny >= h - 1) continue
-                          val j = ny * w + nx
-                          if (m[j] && vis[j] && j != start) {
-                              var inTail = false
-                              val from = maxOf(0, out.size - 4)
-                              for (t in from until out.size) if (out[t] == j) inTail = true
-                              if (!inTail) { out.add(j); break }
-                          }
-                      }
                       return out
                   }
 
@@ -388,7 +300,7 @@ jobs:
                           val p = ArrayList<Int>()
                           p.add(i)
                           p.addAll(walk(i))
-                          if (p.size >= 4) paths.add(p.toIntArray())
+                          if (p.size >= 5) paths.add(p.toIntArray())
                       }
                   }
                   for (i in 0 until w * h) {
@@ -400,7 +312,7 @@ jobs:
                           p.addAll(b.reversed())
                           p.add(i)
                           p.addAll(f)
-                          if (p.size >= 4) paths.add(p.toIntArray())
+                          if (p.size >= 5) paths.add(p.toIntArray())
                       }
                   }
 
@@ -408,13 +320,14 @@ jobs:
                   for (p in paths) {
                       val xs = FloatArray(p.size) { (p[it] % w).toFloat() }
                       val ys = FloatArray(p.size) { (p[it] / w).toFloat() }
-                      val keep = rdp(xs, ys, 0.8f)
-                      out.add(Stroke(FloatArray(keep.size) { xs[keep[it]] }, FloatArray(keep.size) { ys[keep[it]] }))
+                      val keep = rdp(xs, ys, 1.1f)
+                      if (keep.size >= 2) {
+                          out.add(Stroke(FloatArray(keep.size) { xs[keep[it]] }, FloatArray(keep.size) { ys[keep[it]] }))
+                      }
                   }
                   return out
               }
 
-              /** Simplifica o traco mantendo a forma (Ramer-Douglas-Peucker). */
               private fun rdp(xs: FloatArray, ys: FloatArray, eps: Float): IntArray {
                   val n = xs.size
                   val keep = BooleanArray(n)
@@ -447,7 +360,6 @@ jobs:
                   return res.toIntArray()
               }
 
-              /** Ordena os tracos pelo mais proximo para o dedo nao "pular" pela tela. */
               private fun order(list: List<Stroke>): List<Stroke> {
                   val left = ArrayList<Stroke>(list)
                   val out = ArrayList<Stroke>()
@@ -478,7 +390,6 @@ jobs:
               }
           }
           EOF_7
-          mkdir -p app/src/main/java/com/autodesenho
           cat > app/src/main/java/com/autodesenho/DrawService.kt <<'EOF_8'
           package com.autodesenho
 
@@ -501,9 +412,9 @@ jobs:
           import android.widget.Button
           import android.widget.LinearLayout
           import android.widget.Toast
+          import kotlin.math.abs
           import kotlin.math.sqrt
 
-          /** Tela transparente onde o usuario arrasta o dedo para marcar a area de desenho. */
           class AreaView(ctx: Context, private val done: (RectF?) -> Unit) : View(ctx) {
               private var sx = 0f
               private var sy = 0f
@@ -560,54 +471,223 @@ jobs:
 
           class DrawService : AccessibilityService() {
               private val main = Handler(Looper.getMainLooper())
+              private var wm: WindowManager? = null
+              private var menuBtn: Button? = null
+              private var menuLp: WindowManager.LayoutParams? = null
+              private var drawerView: LinearLayout? = null
+              private var drawerLp: WindowManager.LayoutParams? = null
               private var drawBtn: Button? = null
-              private var panel: LinearLayout? = null
               private var areaView: View? = null
               private var area: RectF? = null
+              private var menuOpen = false
               @Volatile private var drawing = false
               @Volatile private var stopFlag = false
 
+              private fun loadSavedArea(): RectF? {
+                  val sp = getSharedPreferences("autodesenho_prefs", MODE_PRIVATE)
+                  if (!sp.getBoolean("has_area", false)) return null
+                  return RectF(
+                      sp.getFloat("l", 0f),
+                      sp.getFloat("t", 0f),
+                      sp.getFloat("r", 0f),
+                      sp.getFloat("b", 0f)
+                  )
+              }
+
+              private fun saveArea(r: RectF) {
+                  getSharedPreferences("autodesenho_prefs", MODE_PRIVATE).edit()
+                      .putBoolean("has_area", true)
+                      .putFloat("l", r.left)
+                      .putFloat("t", r.top)
+                      .putFloat("r", r.right)
+                      .putFloat("b", r.bottom)
+                      .apply()
+              }
+
+              private fun overlayParams(w: Int, h: Int, gravity: Int, x: Int, y: Int): WindowManager.LayoutParams {
+                  return WindowManager.LayoutParams(
+                      w,
+                      h,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      this.gravity = gravity
+                      this.x = x
+                      this.y = y
+                  }
+              }
+
               override fun onServiceConnected() {
-                  val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  area = loadSavedArea()
+                  val manager = getSystemService(WINDOW_SERVICE) as WindowManager
+                  wm = manager
+
+                  val btn = Button(this).apply {
+                      text = if (drawing) "■" else "☰"
+                      setBackgroundColor(Color.parseColor("#D9111827"))
+                      setTextColor(Color.WHITE)
+                      textSize = 18f
+                      minWidth = 0
+                      minimumWidth = 0
+                      setPadding(34, 24, 34, 24)
+                  }
+
+                  val lp = overlayParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      Gravity.TOP or Gravity.START,
+                      24,
+                      220
+                  )
+
+                  var downRawX = 0f
+                  var downRawY = 0f
+                  var startX = 0
+                  var startY = 0
+                  var moved = false
+
+                  btn.setOnTouchListener { v, event ->
+                      when (event.actionMasked) {
+                          MotionEvent.ACTION_DOWN -> {
+                              downRawX = event.rawX
+                              downRawY = event.rawY
+                              startX = lp.x
+                              startY = lp.y
+                              moved = false
+                              true
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              val dx = (event.rawX - downRawX).toInt()
+                              val dy = (event.rawY - downRawY).toInt()
+                              if (abs(dx) > 12 || abs(dy) > 12) moved = true
+                              if (moved) {
+                                  val dm = resources.displayMetrics
+                                  lp.x = (startX + dx).coerceIn(0, maxOf(0, dm.widthPixels - v.width))
+                                  lp.y = (startY + dy).coerceIn(0, maxOf(0, dm.heightPixels - v.height))
+                                  manager.updateViewLayout(v, lp)
+                                  if (menuOpen) syncDrawerPosition()
+                              }
+                              true
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              if (!moved) {
+                                  if (drawing) stopDrawing() else toggleMenu()
+                              }
+                              true
+                          }
+                          else -> false
+                      }
+                  }
+
+                  manager.addView(btn, lp)
+                  menuBtn = btn
+                  menuLp = lp
+              }
+
+              private fun syncDrawerPosition() {
+                  val manager = wm ?: return
+                  val drawer = drawerView ?: return
+                  val dLp = drawerLp ?: return
+                  val mLp = menuLp ?: return
+                  val dm = resources.displayMetrics
+                  val btnW = menuBtn?.width ?: 120
+                  val drawerW = drawer.width.takeIf { it > 0 } ?: 340
+                  dLp.x = if (mLp.x + btnW + drawerW + 24 <= dm.widthPixels) {
+                      mLp.x + btnW + 12
+                  } else {
+                      maxOf(12, mLp.x - drawerW - 12)
+                  }
+                  dLp.y = mLp.y.coerceIn(12, maxOf(12, dm.heightPixels - 320))
+                  manager.updateViewLayout(drawer, dLp)
+              }
+
+              private fun toggleMenu() {
+                  if (menuOpen) closeMenu() else openMenu()
+              }
+
+              private fun openMenu() {
+                  val manager = wm ?: return
+                  if (drawerView != null) return
+
                   val areaBtn = Button(this).apply {
                       text = "▭ ÁREA"
-                      setBackgroundColor(Color.parseColor("#CC1F5FA8"))
+                      setBackgroundColor(Color.parseColor("#E61F5FA8"))
                       setTextColor(Color.WHITE)
-                      setOnClickListener { if (!drawing) pickArea() }
+                      setOnClickListener {
+                          closeMenu()
+                          if (!drawing) pickArea()
+                      }
                   }
+
                   val b = Button(this).apply {
-                      text = "▶ DESENHAR"
-                      setBackgroundColor(Color.parseColor("#CC1B7F3B"))
+                      text = if (drawing) "■ PARAR" else "▶ DESENHAR"
+                      setBackgroundColor(Color.parseColor(if (drawing) "#E6B3261E" else "#E61B7F3B"))
                       setTextColor(Color.WHITE)
-                      setOnClickListener { if (drawing) stopDrawing() else startDrawing() }
+                      setOnClickListener {
+                          closeMenu()
+                          if (drawing) stopDrawing() else startDrawing()
+                      }
                   }
+
                   val box = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.parseColor("#CC0F172A"))
+                      setPadding(16, 16, 16, 16)
                       addView(areaBtn)
                       addView(b)
                   }
-                  val lp = WindowManager.LayoutParams(
+
+                  val mLp = menuLp ?: overlayParams(
                       WindowManager.LayoutParams.WRAP_CONTENT,
                       WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply { gravity = Gravity.TOP or Gravity.END; y = 150 }
-                  wm.addView(box, lp)
-                  panel = box
+                      Gravity.TOP or Gravity.START,
+                      24,
+                      220
+                  )
+                  val dm = resources.displayMetrics
+                  val btnW = menuBtn?.width ?: 120
+                  val initX = if (mLp.x + btnW + 360 <= dm.widthPixels) mLp.x + btnW + 12 else maxOf(12, mLp.x - 320)
+                  val dLp = overlayParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      Gravity.TOP or Gravity.START,
+                      initX,
+                      mLp.y
+                  )
+
+                  manager.addView(box, dLp)
+                  drawerView = box
+                  drawerLp = dLp
                   drawBtn = b
+                  menuOpen = true
+              }
+
+              private fun closeMenu() {
+                  val manager = wm ?: return
+                  drawerView?.let {
+                      try { manager.removeView(it) } catch (_: Exception) {}
+                  }
+                  drawerView = null
+                  drawerLp = null
+                  drawBtn = null
+                  menuOpen = false
               }
 
               private fun pickArea() {
                   if (areaView != null) return
-                  val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  val manager = wm ?: return
                   val v = AreaView(this) { r ->
                       main.post {
-                          areaView?.let { wm.removeView(it) }
+                          areaView?.let {
+                              try { manager.removeView(it) } catch (_: Exception) {}
+                          }
                           areaView = null
                           if (r != null) {
                               area = r
-                              Toast.makeText(this, "Area definida! Toque em ▶ DESENHAR", Toast.LENGTH_LONG).show()
+                              saveArea(r)
+                              Toast.makeText(this, "Area salva! Abra o menu e toque em ▶ DESENHAR", Toast.LENGTH_LONG).show()
                           } else {
                               Toast.makeText(this, "Area muito pequena, tente de novo", Toast.LENGTH_SHORT).show()
                           }
@@ -622,7 +702,7 @@ jobs:
                           WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                       PixelFormat.TRANSLUCENT
                   )
-                  wm.addView(v, lp)
+                  manager.addView(v, lp)
                   areaView = v
               }
 
@@ -634,14 +714,17 @@ jobs:
                   }
                   drawing = true
                   stopFlag = false
-                  drawBtn?.apply { text = "■ PARAR"; setBackgroundColor(Color.parseColor("#CCB3261E")) }
+                  menuBtn?.apply {
+                      text = "■"
+                      setBackgroundColor(Color.parseColor("#E6B3261E"))
+                  }
                   val dm = resources.displayMetrics
                   val target = area ?: RectF(
                       dm.widthPixels * 0.04f, dm.heightPixels * 0.11f,
                       dm.widthPixels * 0.96f, dm.heightPixels * 0.89f
                   )
                   Thread {
-                      val strokes = Tracer.strokes(bmp, Shared.sensitivity, Shared.photoMode)
+                      val strokes = Tracer.strokes(bmp, Shared.sensitivity, Shared.photoMode, Shared.minStrokeLen)
                       if (strokes.isEmpty()) {
                           main.post {
                               Toast.makeText(this, "Nao achei linhas na imagem", Toast.LENGTH_LONG).show()
@@ -659,7 +742,6 @@ jobs:
                       }
                       val bw = maxOf(1f, maxX - minX)
                       val bh = maxOf(1f, maxY - minY)
-                      // Ignora bordas grandes: so desenha os tracos curtos
                       var list: List<Stroke> = strokes
                       if (Shared.skipBig) {
                           val limit = 0.35f * maxOf(bw, bh)
@@ -690,11 +772,19 @@ jobs:
 
               private fun finish() {
                   drawing = false
-                  drawBtn?.apply { text = "▶ DESENHAR"; setBackgroundColor(Color.parseColor("#CC1B7F3B")) }
+                  menuBtn?.apply {
+                      text = "☰"
+                      setBackgroundColor(Color.parseColor("#D9111827"))
+                  }
+                  drawBtn?.apply {
+                      text = "▶ DESENHAR"
+                      setBackgroundColor(Color.parseColor("#E61B7F3B"))
+                  }
               }
 
               private fun drawNext(s: List<Stroke>, i: Int, sc: Float, ox: Float, oy: Float) {
                   if (stopFlag || i >= s.size) { finish(); return }
+                  drawBtn?.text = "■ ${i + 1}/${s.size}"
                   val st = s[i]
                   val n = st.x.size
                   val p = Path()
@@ -718,10 +808,11 @@ jobs:
                   val dur = (len / Shared.speed).toLong().coerceIn(120L, 20000L)
                   val g = GestureDescription.Builder()
                       .addStroke(GestureDescription.StrokeDescription(p, 0, dur)).build()
+                  val delay = Shared.strokeDelayMs.coerceIn(10L, 500L)
                   val next = Runnable { drawNext(s, i + 1, sc, ox, oy) }
                   val ok = dispatchGesture(g, object : GestureResultCallback() {
-                      override fun onCompleted(d: GestureDescription?) { main.postDelayed(next, 40) }
-                      override fun onCancelled(d: GestureDescription?) { main.postDelayed(next, 40) }
+                      override fun onCompleted(d: GestureDescription?) { main.postDelayed(next, delay) }
+                      override fun onCancelled(d: GestureDescription?) { main.postDelayed(next, delay) }
                   }, null)
                   if (!ok) finish()
               }
@@ -729,14 +820,17 @@ jobs:
               override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
               override fun onInterrupt() { stopFlag = true; finish() }
               override fun onDestroy() {
-                  val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-                  panel?.let { wm.removeView(it) }
-                  areaView?.let { wm.removeView(it) }
+                  closeMenu()
+                  areaView?.let {
+                      try { wm?.removeView(it) } catch (_: Exception) {}
+                  }
+                  menuBtn?.let {
+                      try { wm?.removeView(it) } catch (_: Exception) {}
+                  }
                   super.onDestroy()
               }
           }
           EOF_8
-          mkdir -p app/src/main/java/com/autodesenho
           cat > app/src/main/java/com/autodesenho/MainActivity.kt <<'EOF_9'
           package com.autodesenho
 
@@ -744,66 +838,213 @@ jobs:
           import android.content.Intent
           import android.graphics.Bitmap
           import android.graphics.BitmapFactory
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.Path
           import android.os.Bundle
           import android.provider.Settings
           import android.widget.*
+          import kotlin.math.min
+
+          class PreviewView(ctx: android.content.Context) : android.view.View(ctx) {
+              private var strokes: List<Stroke> = emptyList()
+              private var srcW = 1f
+              private var srcH = 1f
+              private val bgPaint = Paint().apply { color = Color.parseColor("#111827") }
+              private val strokePaint = Paint().apply {
+                  color = Color.parseColor("#22C55E")
+                  style = Paint.Style.STROKE
+                  strokeWidth = 3f
+                  strokeCap = Paint.Cap.ROUND
+                  strokeJoin = Paint.Join.ROUND
+                  isAntiAlias = true
+              }
+
+              fun setStrokes(list: List<Stroke>, w: Int, h: Int) {
+                  strokes = list
+                  srcW = maxOf(1, w).toFloat()
+                  srcH = maxOf(1, h).toFloat()
+                  invalidate()
+              }
+
+              override fun onDraw(c: Canvas) {
+                  c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+                  if (strokes.isEmpty()) return
+                  val pad = 16f
+                  val usableW = maxOf(1f, width - pad * 2f)
+                  val usableH = maxOf(1f, height - pad * 2f)
+                  val scale = min(usableW / srcW, usableH / srcH)
+                  val ox = (width - srcW * scale) / 2f
+                  val oy = (height - srcH * scale) / 2f
+                  for (s in strokes) {
+                      if (s.x.size < 2) continue
+                      val p = Path()
+                      p.moveTo(ox + s.x[0] * scale, oy + s.y[0] * scale)
+                      for (i in 1 until s.x.size) {
+                          p.lineTo(ox + s.x[i] * scale, oy + s.y[i] * scale)
+                      }
+                      c.drawPath(p, strokePaint)
+                  }
+              }
+          }
 
           class MainActivity : Activity() {
               private val PICK = 1
+              private var previewView: PreviewView? = null
+              private var previewInfo: TextView? = null
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
-                  val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48) }
-                  val info = TextView(this).apply {
-                      text = "1) Ative 'Auto Desenho' em Acessibilidade\n2) Escolha a imagem\n3) Abra o Ibis Paint/jogo e selecione o pincel preto\n4) Toque em ▭ ÁREA e arraste o dedo marcando o quadro de desenho\n5) Toque em ▶ DESENHAR. ■ PARAR interrompe."
+                  val scroll = ScrollView(this)
+                  val l = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(42, 42, 42, 64)
                   }
+
+                  val info = TextView(this).apply {
+                      text = "1) Ative 'Auto Desenho' em Acessibilidade\n2) Escolha a imagem e veja a previa\n3) Abra o Ibis Paint/jogo e selecione o pincel fino\n4) Arraste o botao ☰ onde quiser, abra o menu e marque a ÁREA\n5) Abra o menu e toque em ▶ DESENHAR. Toque em ■ para parar."
+                  }
+
                   val b1 = Button(this).apply {
                       text = "Ativar acessibilidade"
                       setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                   }
+
                   val b2 = Button(this).apply {
                       text = "Escolher imagem"
                       setOnClickListener {
                           startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, PICK)
                       }
                   }
+
                   val cb = CheckBox(this).apply {
                       text = "Modo foto (detectar bordas). Desmarcado = desenho de linhas"
-                      setOnCheckedChangeListener { _, c -> Shared.photoMode = c }
+                      setOnCheckedChangeListener { _, c ->
+                          Shared.photoMode = c
+                          refreshPreview()
+                      }
                   }
+
                   val cb2 = CheckBox(this).apply {
-                      text = "Ignorar bordas grandes (desenha só linhas pequenas)"
-                      isChecked = true
-                      setOnCheckedChangeListener { _, c -> Shared.skipBig = c }
+                      text = "Ignorar bordas grandes (desenha só linhas curtas)"
+                      isChecked = false
+                      setOnCheckedChangeListener { _, c ->
+                          Shared.skipBig = c
+                          refreshPreview()
+                      }
                   }
+
+                  val sensLabel = TextView(this).apply { text = "Sensibilidade: ${Shared.sensitivity}" }
                   val sb = SeekBar(this).apply {
                       max = 200
-                      progress = 100
+                      progress = Shared.sensitivity
                       setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { Shared.sensitivity = p }
+                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                              Shared.sensitivity = p
+                              sensLabel.text = "Sensibilidade: $p"
+                              refreshPreview()
+                          }
                           override fun onStartTrackingTouch(s: SeekBar?) {}
                           override fun onStopTrackingTouch(s: SeekBar?) {}
                       })
                   }
+
+                  val minLenLabel = TextView(this).apply { text = "Tamanho minimo do traco: ${Shared.minStrokeLen.toInt()}px" }
+                  val minLenBar = SeekBar(this).apply {
+                      max = 40
+                      progress = Shared.minStrokeLen.toInt().coerceIn(2, 40)
+                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                              val v = p.coerceAtLeast(2).toFloat()
+                              Shared.minStrokeLen = v
+                              minLenLabel.text = "Tamanho minimo do traco: ${v.toInt()}px"
+                              refreshPreview()
+                          }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) {}
+                      })
+                  }
+
+                  val delayLabel = TextView(this).apply { text = "Pausa entre tracos: ${Shared.strokeDelayMs}ms" }
+                  val delayBar = SeekBar(this).apply {
+                      max = 230
+                      progress = (Shared.strokeDelayMs - 20L).toInt().coerceIn(0, 230)
+                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                              val ms = 20L + p.toLong()
+                              Shared.strokeDelayMs = ms
+                              delayLabel.text = "Pausa entre tracos: ${ms}ms"
+                          }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) {}
+                      })
+                  }
+
+                  val spLabel = TextView(this).apply { text = "Velocidade do traco: 20%" }
                   val sp = SeekBar(this).apply {
                       max = 100
                       progress = 20
                       setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { Shared.speed = 0.1f + p / 100f * 0.9f }
+                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                              Shared.speed = 0.1f + p / 100f * 0.9f
+                              spLabel.text = "Velocidade do traco: $p%"
+                          }
                           override fun onStartTrackingTouch(s: SeekBar?) {}
                           override fun onStopTrackingTouch(s: SeekBar?) {}
                       })
                   }
+
+                  val pInfo = TextView(this).apply {
+                      text = "Previa: nenhuma imagem selecionada"
+                      setPadding(0, 16, 0, 8)
+                  }
+                  val pView = PreviewView(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          360
+                      )
+                  }
+
+                  previewInfo = pInfo
+                  previewView = pView
+
                   l.addView(info)
                   l.addView(b1)
                   l.addView(b2)
                   l.addView(cb)
                   l.addView(cb2)
-                  l.addView(TextView(this).apply { text = "Sensibilidade (direita = mais linhas)" })
+                  l.addView(sensLabel)
                   l.addView(sb)
-                  l.addView(TextView(this).apply { text = "Velocidade (esquerda = mais lento, melhor para jogos)" })
+                  l.addView(minLenLabel)
+                  l.addView(minLenBar)
+                  l.addView(delayLabel)
+                  l.addView(delayBar)
+                  l.addView(spLabel)
                   l.addView(sp)
-                  setContentView(l)
+                  l.addView(pInfo)
+                  l.addView(pView)
+
+                  scroll.addView(l)
+                  setContentView(scroll)
+                  refreshPreview()
+              }
+
+              private fun refreshPreview() {
+                  val bmp = Shared.bitmap
+                  if (bmp == null) {
+                      previewInfo?.text = "Previa: escolha uma imagem para ver os tracos"
+                      previewView?.setStrokes(emptyList(), 1, 1)
+                      return
+                  }
+                  previewInfo?.text = "Previa: calculando tracos..."
+                  Thread {
+                      val list = Tracer.strokes(bmp, Shared.sensitivity, Shared.photoMode, Shared.minStrokeLen)
+                      runOnUiThread {
+                          previewInfo?.text = "Previa: ${list.size} tracos detectados"
+                          previewView?.setStrokes(list, bmp.width, bmp.height)
+                      }
+                  }.start()
               }
 
               override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
@@ -824,6 +1065,7 @@ jobs:
                       true
                   )
                   Toast.makeText(this, "Imagem carregada!", Toast.LENGTH_SHORT).show()
+                  refreshPreview()
               }
           }
           EOF_9
