@@ -48,7 +48,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 34
                   versionCode = 1
-                  versionName = "1.0"
+                  versionName = "2.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -74,11 +74,41 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
+                  <service
+                      android:name=".AssistantOverlayService"
+                      android:exported="true"
+                      android:label="Corretor &amp; Responde"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService"/>
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_config"/>
+                  </service>
               </application>
           </manifest>
           EOF_3
+          mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/accessibility_config.xml <<'EOF_4'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewTextChanged|typeViewClicked"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+              android:canRetrieveWindowContent="true"
+              android:canPerformGestures="true"
+              android:description="@string/desc"
+              android:notificationTimeout="120"/>
+          EOF_4
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/strings.xml <<'EOF_5'
+          <resources>
+              <string name="desc">Permite corrigir textos com cópia automática, ler textos visíveis na tela e responder perguntas em segundo plano.</string>
+          </resources>
+          EOF_5
           mkdir -p app/src/main/res/drawable
-          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_4'
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_6'
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="108dp"
@@ -95,9 +125,9 @@ jobs:
                   android:fillColor="#34D399"
                   android:pathData="M62,68 L67,63 L72,68 L82,58 L87,63 L72,78 Z"/>
           </vector>
-          EOF_4
+          EOF_6
           mkdir -p app/src/main/java/com/corretorresponde
-          cat > app/src/main/java/com/corretorresponde/TextCorrector.kt <<'EOF_5'
+          cat > app/src/main/java/com/corretorresponde/TextCorrector.kt <<'EOF_7'
           package com.corretorresponde
 
           import java.util.Locale
@@ -111,14 +141,30 @@ jobs:
           object TextCorrector {
 
               private val wordFixes: List<Pair<Regex, Pair<String, String>>> = listOf(
-                  // Ortografia e acentuacao comuns
+                  // Saudacoes e expressoes cotidianas
+                  Regex("\\bbom dia\\b", RegexOption.IGNORE_CASE) to ("Bom dia" to "Saudação formatada corretamente ('Bom dia')."),
+                  Regex("\\bboa tarde\\b", RegexOption.IGNORE_CASE) to ("Boa tarde" to "Saudação formatada corretamente ('Boa tarde')."),
+                  Regex("\\bboa noite\\b", RegexOption.IGNORE_CASE) to ("Boa noite" to "Saudação formatada corretamente ('Boa noite')."),
+                  Regex("\\bobrigado\\b", RegexOption.IGNORE_CASE) to ("obrigado" to "Grafia verificada em 'obrigado'."),
+                  Regex("\\bobrigada\\b", RegexOption.IGNORE_CASE) to ("obrigada" to "Grafia verificada em 'obrigada'."),
+                  Regex("\\bcom licenca\\b", RegexOption.IGNORE_CASE) to ("com licença" to "Cedilha em 'licença'."),
+                  Regex("\\bpor favor\\b", RegexOption.IGNORE_CASE) to ("por favor" to "Grafia separada correta em 'por favor'."),
+                  Regex("\\bporfavor\\b", RegexOption.IGNORE_CASE) to ("por favor" to "Separado corretamente em 'por favor'."),
+                  Regex("\\bde repente\\b", RegexOption.IGNORE_CASE) to ("de repente" to "Grafia separada correta em 'de repente'."),
+                  Regex("\\bderepente\\b", RegexOption.IGNORE_CASE) to ("de repente" to "Separado corretamente em 'de repente'."),
+                  Regex("\\ba gente\\b", RegexOption.IGNORE_CASE) to ("a gente" to "Grafia separada correta em 'a gente'."),
+                  Regex("\\bagente\\b", RegexOption.IGNORE_CASE) to ("a gente" to "Separado corretamente em 'a gente' para indicar nós."),
+
+                  // Ortografia e acentuacao
                   Regex("\\bvoce\\b", RegexOption.IGNORE_CASE) to ("você" to "Acento circunflexo em 'você'."),
                   Regex("\\bvoces\\b", RegexOption.IGNORE_CASE) to ("vocês" to "Acento circunflexo em 'vocês'."),
                   Regex("\\btambem\\b", RegexOption.IGNORE_CASE) to ("também" to "Acento agudo em 'também'."),
+                  Regex("\\btamem\\b", RegexOption.IGNORE_CASE) to ("também" to "Correção ortográfica de 'também'."),
                   Regex("\\bja\\b", RegexOption.IGNORE_CASE) to ("já" to "Acento agudo em 'já'."),
                   Regex("\\bso\\b", RegexOption.IGNORE_CASE) to ("só" to "Acento agudo em 'só'."),
                   Regex("\\bate\\b", RegexOption.IGNORE_CASE) to ("até" to "Acento agudo em 'até'."),
                   Regex("\\bnos\\b", RegexOption.IGNORE_CASE) to ("nós" to "Acento agudo em 'nós'."),
+                  Regex("\\bnois\\b", RegexOption.IGNORE_CASE) to ("nós" to "Acento agudo em 'nós'."),
                   Regex("\\bmae\\b", RegexOption.IGNORE_CASE) to ("mãe" to "Til em 'mãe'."),
                   Regex("\\bmaes\\b", RegexOption.IGNORE_CASE) to ("mães" to "Til em 'mães'."),
                   Regex("\\bpao\\b", RegexOption.IGNORE_CASE) to ("pão" to "Til em 'pão'."),
@@ -147,14 +193,21 @@ jobs:
                   Regex("\\bhistoria\\b", RegexOption.IGNORE_CASE) to ("história" to "Acento agudo em 'história'."),
                   Regex("\\bmemoria\\b", RegexOption.IGNORE_CASE) to ("memória" to "Acento agudo em 'memória'."),
                   Regex("\\bsaude\\b", RegexOption.IGNORE_CASE) to ("saúde" to "Acento agudo em 'saúde'."),
-                  Regex("\\bbaú\\b", RegexOption.IGNORE_CASE) to ("baú" to "Acento agudo em 'baú'."),
-                  Regex("\\bau\\b", RegexOption.IGNORE_CASE) to ("aí" to "Correção de palavra / acento em 'aí'."),
+                  Regex("\\bbau\\b", RegexOption.IGNORE_CASE) to ("baú" to "Acento agudo em 'baú'."),
                   Regex("\\bai\\b", RegexOption.IGNORE_CASE) to ("aí" to "Acento agudo em 'aí'."),
                   Regex("\\baqui\\b", RegexOption.IGNORE_CASE) to ("aqui" to "Grafia padrão de 'aqui'."),
                   Regex("\\bninguem\\b", RegexOption.IGNORE_CASE) to ("ninguém" to "Acento agudo em 'ninguém'."),
                   Regex("\\balguem\\b", RegexOption.IGNORE_CASE) to ("alguém" to "Acento agudo em 'alguém'."),
                   Regex("\\bparabens\\b", RegexOption.IGNORE_CASE) to ("parabéns" to "Acento agudo em 'parabéns'."),
-                  Regex("\\btamem\\b", RegexOption.IGNORE_CASE) to ("também" to "Correção ortográfica de 'também'."),
+                  Regex("\\bfiz\\b", RegexOption.IGNORE_CASE) to ("fiz" to "Grafia correta com 'z' em 'fiz'."),
+                  Regex("\\bfes\\b", RegexOption.IGNORE_CASE) to ("fez" to "Grafia correta com 'z' em 'fez'."),
+                  Regex("\\bvezes\\b", RegexOption.IGNORE_CASE) to ("vezes" to "Grafia correta com 'z' em 'vezes'."),
+                  Regex("\\bmes\\b", RegexOption.IGNORE_CASE) to ("mês" to "Acento circunflexo em 'mês'."),
+                  Regex("\\bmeses\\b", RegexOption.IGNORE_CASE) to ("meses" to "Grafia correta em 'meses'."),
+                  Regex("\\bporque\\b", RegexOption.IGNORE_CASE) to ("porque" to "Grafia verificada em 'porque'."),
+                  Regex("\\bpor que\\b", RegexOption.IGNORE_CASE) to ("por que" to "Grafia verificada em 'por que'."),
+
+                  // Girias e abreviacoes comuns de chat/jogo
                   Regex("\\bmt\\b", RegexOption.IGNORE_CASE) to ("muito" to "Abreviação expandida para 'muito'."),
                   Regex("\\btd\\b", RegexOption.IGNORE_CASE) to ("tudo" to "Abreviação expandida para 'tudo'."),
                   Regex("\\bpq\\b", RegexOption.IGNORE_CASE) to ("porque" to "Abreviação expandida para 'porque'."),
@@ -166,15 +219,13 @@ jobs:
                   Regex("\\bqm\\b", RegexOption.IGNORE_CASE) to ("quem" to "Abreviação expandida para 'quem'."),
                   Regex("\\bmsm\\b", RegexOption.IGNORE_CASE) to ("mesmo" to "Abreviação expandida para 'mesmo'."),
                   Regex("\\bmsma\\b", RegexOption.IGNORE_CASE) to ("mesma" to "Abreviação expandida para 'mesma'."),
-                  Regex("\\bconsegui\\b", RegexOption.IGNORE_CASE) to ("consegui" to "Grafia verificada em 'consegui'."),
-                  Regex("\\bdisse\\b", RegexOption.IGNORE_CASE) to ("disse" to "Grafia verificada em 'disse'."),
-                  Regex("\\bfiz\\b", RegexOption.IGNORE_CASE) to ("fiz" to "Grafia correta com 'z' em 'fiz'."),
-                  Regex("\\bfes\\b", RegexOption.IGNORE_CASE) to ("fez" to "Grafia correta com 'z' em 'fez'."),
-                  Regex("\\bvezes\\b", RegexOption.IGNORE_CASE) to ("vezes" to "Grafia correta com 'z' em 'vezes'."),
-                  Regex("\\bmes\\b", RegexOption.IGNORE_CASE) to ("mês" to "Acento circunflexo em 'mês'."),
-                  Regex("\\bmeses\\b", RegexOption.IGNORE_CASE) to ("meses" to "Grafia correta em 'meses'."),
-                  Regex("\\bnois\\b", RegexOption.IGNORE_CASE) to ("nós" to "Acento agudo em 'nós'."),
-                  Regex("\\beu vou\\b", RegexOption.IGNORE_CASE) to ("eu vou" to "Concordância verbal correta com 'eu'.")
+                  Regex("\\bfmz\\b", RegexOption.IGNORE_CASE) to ("firmeza" to "Abreviação expandida para 'firmeza'."),
+                  Regex("\\bflw\\b", RegexOption.IGNORE_CASE) to ("falou" to "Abreviação expandida para 'falou'."),
+                  Regex("\\bctz\\b", RegexOption.IGNORE_CASE) to ("certeza" to "Abreviação expandida para 'certeza'."),
+                  Regex("\\bsdd\\b", RegexOption.IGNORE_CASE) to ("saudade" to "Abreviação expandida para 'saudade'."),
+                  Regex("\\bsdds\\b", RegexOption.IGNORE_CASE) to ("saudades" to "Abreviação expandida para 'saudades'."),
+                  Regex("\\bpfvr\\b", RegexOption.IGNORE_CASE) to ("por favor" to "Abreviação expandida para 'por favor'."),
+                  Regex("\\bplmds\\b", RegexOption.IGNORE_CASE) to ("pelo amor de Deus" to "Abreviação expandida para 'pelo amor de Deus'.")
               )
 
               fun correct(input: String): CorrectionResult {
@@ -182,7 +233,7 @@ jobs:
                   if (raw.isEmpty()) {
                       return CorrectionResult(
                           correctedText = "",
-                          details = "Digite ou cole um texto para corrigir.",
+                          details = "Escreva ou cole um texto para corrigir.",
                           changeCount = 0
                       )
                   }
@@ -190,7 +241,6 @@ jobs:
                   val notes = mutableListOf<String>()
                   var text = raw
 
-                  // 1. Limpeza de espacos duplicados e espacos antes de pontuacao
                   val cleanSpaces = text
                       .replace(Regex("[ \\t]{2,}"), " ")
                       .replace(Regex("\\s+([.,!?;:])"), "$1")
@@ -200,7 +250,6 @@ jobs:
                       notes.add("• Espaçamento e pontuação ajustados.")
                   }
 
-                  // 2. Correcoes de palavras e expressoes
                   for ((regex, replacement) in wordFixes) {
                       val (target, reason) = replacement
                       if (regex.containsMatchIn(text)) {
@@ -214,16 +263,14 @@ jobs:
                       }
                   }
 
-                  // 3. Maiuscula no inicio de frase e apos ponto final / interrogacao / exclamacao
                   val capStart = capitalizeSentences(text)
                   if (capStart != text) {
                       text = capStart
                       notes.add("• Letras maiúsculas aplicadas no início de frases.")
                   }
 
-                  // 4. Pontuacao final quando parece frase declarativa longa sem sinal
                   val lastChar = text.last()
-                  if (lastChar.isLetterOrDigit() && text.split(Regex("\\s+")).size >= 3) {
+                  if (lastChar.isLetterOrDigit() && text.split(Regex("\\s+")).size >= 2) {
                       text = "$text."
                       notes.add("• Ponto final adicionado ao encerrar a frase.")
                   }
@@ -231,9 +278,9 @@ jobs:
                   val distinctNotes = notes.distinct()
                   val detailBuilder = StringBuilder()
                   if (distinctNotes.isEmpty()) {
-                      detailBuilder.append("Seu texto já está bem escrito e sem ajustes necessários.")
+                      detailBuilder.append("Texto já está bem escrito e sem alterações necessárias.")
                   } else {
-                      detailBuilder.append("Alterações aplicadas (${distinctNotes.size}):\n")
+                      detailBuilder.append("Alterações feitas (${distinctNotes.size}):\n")
                       distinctNotes.forEach { detailBuilder.append(it).append('\n') }
                   }
 
@@ -268,11 +315,15 @@ jobs:
                   return String(chars)
               }
           }
-          EOF_5
-          cat > app/src/main/java/com/corretorresponde/KnowledgeEngine.kt <<'EOF_6'
+          EOF_7
+          cat > app/src/main/java/com/corretorresponde/KnowledgeEngine.kt <<'EOF_8'
           package com.corretorresponde
 
           import java.text.DecimalFormat
+          import java.text.Normalizer
+          import java.time.LocalDate
+          import java.time.LocalTime
+          import java.time.format.DateTimeFormatter
           import java.util.Locale
           import kotlin.math.abs
           import kotlin.math.pow
@@ -281,33 +332,61 @@ jobs:
           object KnowledgeEngine {
 
               private val facts: List<Pair<List<String>, String>> = listOf(
+                  // Pessoas e cultura pop
+                  listOf("leonardo dicaprio", "quem e leonardo dicaprio") to "Leonardo DiCaprio é um ator e produtor norte-americano premiado com o Oscar, conhecido por filmes como Titanic, A Origem, O Lobo de Wall Street e O Regresso.",
+                  listOf("quem pintou a monalisa", "quem pintou monalisa") to "A Mona Lisa foi pintada por Leonardo da Vinci.",
+                  listOf("quem escreveu dom casmurro") to "Dom Casmurro foi escrito por Machado de Assis.",
+                  listOf("quem criou o mario", "criador do mario") to "Mario foi criado por Shigeru Miyamoto na Nintendo.",
+
+                  // Brasil e geografia
                   listOf("capital do brasil", "qual a capital do brasil") to "A capital do Brasil é Brasília.",
-                  listOf("quem descobriu o brasil") to "Tradicionalmente atribui-se a Pedro Álvares Cabral em 22 de abril de 1500, com presença anterior de povos indígenas no território.",
-                  listOf("quantos estados tem o brasil", "quantos estados o brasil tem") to "O Brasil tem 26 estados e 1 Distrito Federal (27 unidades federativas).",
+                  listOf("quem descobriu o brasil", "descobrimento do brasil") to "Tradicionalmente atribui-se a chegada de Pedro Álvares Cabral ao Brasil em 22 de abril de 1500, com presença anterior de povos indígenas.",
+                  listOf("quantos estados tem o brasil", "quantos estados o brasil tem") to "O Brasil possui 26 estados e 1 Distrito Federal (27 unidades federativas).",
+                  listOf("maior estado do brasil") to "O maior estado do Brasil em área territorial é o Amazonas.",
+                  listOf("menor estado do brasil") to "O menor estado do Brasil em área territorial é Sergipe.",
+                  listOf("maior oceano", "qual o maior oceano") to "O Oceano Pacífico é o maior oceano da Terra.",
+                  listOf("maior pais do mundo") to "A Rússia é o maior país do mundo em área territorial.",
+
+                  // Ciencias e astronomia
                   listOf("maior planeta", "qual o maior planeta") to "Júpiter é o maior planeta do Sistema Solar.",
                   listOf("planeta mais proximo do sol", "qual o planeta mais proximo do sol") to "Mercúrio é o planeta mais próximo do Sol.",
                   listOf("quantos planetas tem o sistema solar") to "O Sistema Solar tem 8 planetas principais: Mercúrio, Vênus, Terra, Marte, Júpiter, Saturno, Urano e Netuno.",
                   listOf("agua ferve", "temperatura de ebulicao da agua") to "Ao nível do mar, a água pura ferve a 100 °C.",
-                  listOf("formula da agua", "qual a formula da agua") to "A fórmula química da água é H₂O (dois átomos de hidrogênio e um de oxigênio).",
-                  listOf("velocidade da luz") to "No vácuo, a velocidade da luz é de aproximadamente 299.792 km/s (cerca de 300.000 km/s).",
-                  listOf("quantos segundos tem um dia", "quantos segundos tem 1 dia") to "Um dia tem 86.400 segundos (24h × 60min × 60s).",
-                  listOf("quantas horas tem um dia", "quantas horas tem 1 dia") to "Um dia tem 24 horas.",
-                  listOf("quantos minutos tem uma hora", "quantas horas tem 60 minutos") to "Uma hora tem 60 minutos.",
-                  listOf("maior oceano", "qual o maior oceano") to "O Oceano Pacífico é o maior oceano da Terra.",
+                  listOf("formula da agua", "qual a formula da agua") to "A fórmula química da água é H₂O.",
+                  listOf("velocidade da luz") to "No vácuo, a velocidade da luz é de cerca de 299.792 km/s (aproximadamente 300.000 km/s).",
                   listOf("o que e fotossintese", "oque e fotossintese", "fotossintese") to "Fotossíntese é o processo pelo qual plantas, algas e algumas bactérias usam luz solar, água e gás carbônico para produzir energia e liberar oxigênio.",
                   listOf("o que e gravidade", "gravidade") to "Gravidade é a força de atração entre corpos que possuem massa.",
-                  listOf("maior animal do mundo", "maior animal que ja existiu") to "A baleia-azul é o maior animal conhecido que já existiu na Terra.",
                   listOf("o que e um atomo", "atomo") to "O átomo é a unidade básica da matéria, formado por prótons e nêutrons no núcleo e elétrons ao redor.",
-                  listOf("quem pintou a monalisa", "quem pintou monalisa") to "A Mona Lisa foi pintada por Leonardo da Vinci.",
-                  listOf("quantos ossos tem o corpo humano") to "O corpo humano adulto tem, em média, 206 ossos.",
-                  listOf("o que e inteligencia artificial", "o que e ia") to "Inteligência artificial é a área da ciência da computação voltada a sistemas capazes de executar tarefas que normalmente exigem inteligência humana, como reconhecer padrões, responder perguntas e resolver problemas."
+                  listOf("quantos ossos tem o corpo humano") to "O corpo humano adulto possui, em média, 206 ossos.",
+                  listOf("maior animal do mundo", "maior animal que ja existiu") to "A baleia-azul é o maior animal conhecido que já existiu na Terra.",
+
+                  // Tempo e tecnologia
+                  listOf("quantos segundos tem um dia", "quantos segundos tem 1 dia") to "Um dia tem 86.400 segundos (24h × 60min × 60s).",
+                  listOf("quantas horas tem um dia", "quantas horas tem 1 dia") to "Um dia tem 24 horas.",
+                  listOf("quantos minutos tem uma hora") to "Uma hora tem 60 minutos.",
+                  listOf("o que e inteligencia artificial", "o que e ia") to "Inteligência artificial é a área da computação voltada a sistemas capazes de executar tarefas que costumam exigir inteligência humana, como reconhecer padrões, responder perguntas e resolver problemas."
               )
 
               fun answer(query: String): String {
                   val clean = query.trim()
-                  if (clean.isEmpty()) return "Digite uma conta (ex.: 1 + 1) ou uma pergunta conhecida."
+                  if (clean.isEmpty()) return "Digite uma pergunta (ex.: que dia é hoje, 1 + 1, quem é Leonardo DiCaprio)."
 
-                  // 1. Tenta resolver porcentagem direta: "15% de 200"
+                  val norm = normalize(clean)
+
+                  // 1. Data de hoje e hora atual do aparelho
+                  if (norm.contains("que dia e hoje") || norm == "hoje" || norm.contains("data de hoje") || norm.contains("dia de hoje")) {
+                      val today = LocalDate.now()
+                      val fmt = DateTimeFormatter.ofPattern("EEEE, dd 'de' MMMM 'de' yyyy", Locale("pt", "BR"))
+                      return "Hoje é ${today.format(fmt)}."
+                  }
+
+                  if (norm.contains("que horas sao") || norm.contains("que hora e") || norm == "horas" || norm == "hora") {
+                      val now = LocalTime.now()
+                      val fmt = DateTimeFormatter.ofPattern("HH:mm", Locale("pt", "BR"))
+                      return "Agora são ${now.format(fmt)}."
+                  }
+
+                  // 2. Porcentagem: "15% de 200"
                   val pctMatch = Regex("(\\d+(?:[.,]\\d+)?)\\s*%\\s*(?:de|do|da)\\s*(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
                       .find(clean)
                   if (pctMatch != null) {
@@ -318,7 +397,7 @@ jobs:
                       }
                   }
 
-                  // 2. Tenta resolver raiz quadrada: "raiz de 144" ou "raiz quadrada de 81"
+                  // 3. Raiz quadrada: "raiz de 144"
                   val sqrtMatch = Regex("raiz(?:\\s+quadrada)?\\s+(?:de\\s+)?(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
                       .find(clean)
                   if (sqrtMatch != null) {
@@ -328,7 +407,7 @@ jobs:
                       }
                   }
 
-                  // 3. Tenta resolver expressao matematica (+, -, *, /, x, ^, parenteses)
+                  // 4. Calculos matematicos
                   val mathExpr = extractMathExpression(clean)
                   if (mathExpr != null) {
                       val evaluated = evalMath(mathExpr)
@@ -337,19 +416,18 @@ jobs:
                       }
                   }
 
-                  // 4. Busca em perguntas conhecidas
-                  val norm = normalize(clean)
+                  // 5. Base de perguntas conhecidas
                   for ((keys, reply) in facts) {
                       if (keys.any { k -> norm == normalize(k) || norm.contains(normalize(k)) }) {
                           return reply
                       }
                   }
 
-                  return "Ainda não tenho essa resposta na base conhecida deste app offline. Tente contas matemáticas (como '1 + 1', '20 * 5') ou perguntas gerais conhecidas (capitais, planetas, ciências, história e definições)."
+                  return "Não encontrei essa pergunta na base local deste app offline. Experimente perguntar a data de hoje, fazer cálculos (ex.: 1 + 1) ou perguntar sobre figuras, ciências, geografia ou história."
               }
 
               private fun normalize(s: String): String {
-                  val decomposed = java.text.Normalizer.normalize(s.lowercase(Locale("pt", "BR")), java.text.Normalizer.Form.NFD)
+                  val decomposed = Normalizer.normalize(s.lowercase(Locale("pt", "BR")), Normalizer.Form.NFD)
                   return decomposed
                       .replace(Regex("[\\p{InCombiningDiacriticalMarks}]"), "")
                       .replace(Regex("[^a-z0-9 ]"), " ")
@@ -371,7 +449,7 @@ jobs:
                       .replace("mais", "+")
                       .replace("menos", "-")
                       .replace("vezes", "*")
-                      .replace("por", "/")
+                      .replace("dividido por", "/")
                       .replace("dividido", "/")
                       .replace(',', '.')
                       .replace('x', '*')
@@ -387,7 +465,6 @@ jobs:
                   return if (hasDigit && hasOp) candidate else null
               }
 
-              // Parser recursivo simples para expressoes matematicas
               private fun evalMath(expr: String): Double? {
                   return try {
                       val parser = object {
@@ -457,266 +534,386 @@ jobs:
                   }
               }
           }
-          EOF_6
-          cat > app/src/main/java/com/corretorresponde/MainActivity.kt <<'EOF_7'
+          EOF_8
+          cat > app/src/main/java/com/corretorresponde/AssistantOverlayService.kt <<'EOF_9'
           package com.corretorresponde
 
-          import android.app.Activity
+          import android.accessibilityservice.AccessibilityService
           import android.content.ClipData
           import android.content.ClipboardManager
           import android.content.Context
           import android.graphics.Color
-          import android.os.Bundle
+          import android.graphics.PixelFormat
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.MotionEvent
           import android.view.View
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
           import android.widget.Button
           import android.widget.EditText
           import android.widget.LinearLayout
           import android.widget.ScrollView
           import android.widget.TextView
           import android.widget.Toast
+          import kotlin.math.abs
+
+          class AssistantOverlayService : AccessibilityService() {
+
+              private val main = Handler(Looper.getMainLooper())
+              private var wm: WindowManager? = null
+              private var bubbleBtn: Button? = null
+              private var bubbleLp: WindowManager.LayoutParams? = null
+              private var panelView: View? = null
+              private var panelOpen = false
+
+              override fun onServiceConnected() {
+                  val manager = getSystemService(WINDOW_SERVICE) as WindowManager
+                  wm = manager
+
+                  val bubble = Button(this).apply {
+                      text = "✦"
+                      textSize = 20f
+                      setTextColor(Color.WHITE)
+                      minWidth = 0
+                      minimumWidth = 0
+                      setPadding(36, 26, 36, 26)
+                      background = GradientDrawable().apply {
+                          shape = GradientDrawable.OVAL
+                          setColor(Color.parseColor("#E60F766E"))
+                      }
+                  }
+
+                  val lp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.START
+                      x = 24
+                      y = 260
+                  }
+
+                  var downRawX = 0f
+                  var downRawY = 0f
+                  var startX = 0
+                  var startY = 0
+                  var moved = false
+
+                  bubble.setOnTouchListener { v, event ->
+                      when (event.actionMasked) {
+                          MotionEvent.ACTION_DOWN -> {
+                              downRawX = event.rawX
+                              downRawY = event.rawY
+                              startX = lp.x
+                              startY = lp.y
+                              moved = false
+                              true
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              val dx = (event.rawX - downRawX).toInt()
+                              val dy = (event.rawY - downRawY).toInt()
+                              if (abs(dx) > 12 || abs(dy) > 12) moved = true
+                              if (moved) {
+                                  val dm = resources.displayMetrics
+                                  lp.x = (startX + dx).coerceIn(0, maxOf(0, dm.widthPixels - v.width))
+                                  lp.y = (startY + dy).coerceIn(0, maxOf(0, dm.heightPixels - v.height))
+                                  manager.updateViewLayout(v, lp)
+                              }
+                              true
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              if (!moved) {
+                                  if (panelOpen) closePanel() else openPanel()
+                              }
+                              true
+                          }
+                          else -> false
+                      }
+                  }
+
+                  manager.addView(bubble, lp)
+                  bubbleBtn = bubble
+                  bubbleLp = lp
+              }
+
+              private fun openPanel() {
+                  val manager = wm ?: return
+                  if (panelView != null) return
+
+                  val dm = resources.displayMetrics
+                  val card = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(28, 28, 28, 28)
+                      background = GradientDrawable().apply {
+                          cornerRadius = 28f
+                          setColor(Color.parseColor("#F80F172A"))
+                      }
+                  }
+
+                  val header = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "Corretor & Responde"
+                      textSize = 16f
+                      setTextColor(Color.WHITE)
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                  }
+
+                  val closeBtn = Button(this).apply {
+                      text = "✕"
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.parseColor("#334155"))
+                      setOnClickListener { closePanel() }
+                  }
+
+                  header.addView(title)
+                  header.addView(closeBtn)
+
+                  val promptInput = EditText(this).apply {
+                      hint = "Digite texto p/ corrigir ou pergunta/conta..."
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.parseColor("#94A3B8"))
+                      setBackgroundColor(Color.parseColor("#1E293B"))
+                      setPadding(20, 18, 20, 18)
+                      minLines = 2
+                      maxLines = 4
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 16 }
+                  }
+
+                  val resultBox = TextView(this).apply {
+                      text = "Pronto. Tudo que você corrigir já sai copiado."
+                      textSize = 14f
+                      setTextColor(Color.parseColor("#E2E8F0"))
+                      setBackgroundColor(Color.parseColor("#1E293B"))
+                      setPadding(20, 18, 20, 18)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 14 }
+                  }
+
+                  val btnRow1 = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 14 }
+                  }
+
+                  val fixCopyBtn = Button(this).apply {
+                      text = "Corrigir e Copiar"
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.parseColor("#0D9488"))
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          rightMargin = 8
+                      }
+                  }
+
+                  val readScreenBtn = Button(this).apply {
+                      text = "Ler Tela (Outros)"
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.parseColor("#2563EB"))
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          leftMargin = 8
+                      }
+                  }
+
+                  btnRow1.addView(fixCopyBtn)
+                  btnRow1.addView(readScreenBtn)
+
+                  val askBtn = Button(this).apply {
+                      text = "Responder / Calcular"
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.parseColor("#4F46E5"))
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 10 }
+                  }
+
+                  fixCopyBtn.setOnClickListener {
+                      val typed = promptInput.text.toString().trim()
+                      val sourceText = if (typed.isNotEmpty()) typed else readClipboardText()
+                      if (sourceText.isNullOrBlank()) {
+                          resultBox.text = "Digite um texto ou copie algo antes de tocar em Corrigir."
+                          return@setOnClickListener
+                      }
+                      val res = TextCorrector.correct(sourceText)
+                      copyToClipboard("Texto corrigido", res.correctedText)
+                      resultBox.text = "COPIADO:\n${res.correctedText}\n\n${res.details}"
+                      Toast.makeText(this, "Texto corrigido e copiado!", Toast.LENGTH_SHORT).show()
+                  }
+
+                  readScreenBtn.setOnClickListener {
+                      val captured = captureVisibleScreenText()
+                      if (captured.isBlank()) {
+                          resultBox.text = "Não encontrei texto legível na tela atual."
+                      } else {
+                          val res = TextCorrector.correct(captured)
+                          copyToClipboard("Tela corrigida", res.correctedText)
+                          resultBox.text = "TEXTO LIDO E CORRIGIDO (COPIADO):\n${res.correctedText}\n\n${res.details}"
+                          Toast.makeText(this, "Texto da tela corrigido e copiado!", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+
+                  askBtn.setOnClickListener {
+                      val q = promptInput.text.toString().trim()
+                      val ans = KnowledgeEngine.answer(q)
+                      copyToClipboard("Resposta", ans)
+                      resultBox.text = ans
+                  }
+
+                  val scroll = ScrollView(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      )
+                  }
+
+                  card.addView(header)
+                  card.addView(promptInput)
+                  card.addView(btnRow1)
+                  card.addView(askBtn)
+                  card.addView(resultBox)
+                  scroll.addView(card)
+
+                  val panelW = (dm.widthPixels * 0.90f).toInt()
+                  val lp = WindowManager.LayoutParams(
+                      panelW,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                      y = 140
+                  }
+
+                  manager.addView(scroll, lp)
+                  panelView = scroll
+                  panelOpen = true
+              }
+
+              private fun closePanel() {
+                  val manager = wm ?: return
+                  panelView?.let {
+                      try { manager.removeView(it) } catch (_: Exception) {}
+                  }
+                  panelView = null
+                  panelOpen = false
+              }
+
+              private fun captureVisibleScreenText(): String {
+                  val root = rootInActiveWindow ?: return ""
+                  val collected = linkedSetOf<String>()
+                  fun walk(node: AccessibilityNodeInfo?) {
+                      if (node == null) return
+                      val pkg = node.packageName?.toString() ?: ""
+                      if (pkg != packageName) {
+                          val txt = node.text?.toString()?.trim()
+                          if (!txt.isNullOrEmpty() && txt.length >= 2) {
+                              collected.add(txt)
+                          }
+                      }
+                      for (i in 0 until node.childCount) {
+                          walk(node.getChild(i))
+                      }
+                  }
+                  walk(root)
+                  return collected.takeLast(8).joinToString(" ")
+              }
+
+              private fun readClipboardText(): String? {
+                  val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                  val item = cm.primaryClip?.getItemAt(0)
+                  return item?.coerceToText(this)?.toString()
+              }
+
+              private fun copyToClipboard(label: String, text: String) {
+                  val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                  cm.setPrimaryClip(ClipData.newPlainText(label, text))
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() { closePanel() }
+              override fun onDestroy() {
+                  closePanel()
+                  bubbleBtn?.let {
+                      try { wm?.removeView(it) } catch (_: Exception) {}
+                  }
+                  super.onDestroy()
+              }
+          }
+          EOF_9
+          cat > app/src/main/java/com/corretorresponde/MainActivity.kt <<'EOF_10'
+          package com.corretorresponde
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Color
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
 
           class MainActivity : Activity() {
-
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
 
-                  val root = ScrollView(this).apply {
+                  val scroll = ScrollView(this).apply {
                       setBackgroundColor(Color.parseColor("#F8FAFC"))
                   }
-
-                  val container = LinearLayout(this).apply {
+                  val box = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(40, 40, 40, 64)
+                      setPadding(40, 48, 40, 64)
                   }
 
                   val title = TextView(this).apply {
                       text = "Corretor & Responde"
                       textSize = 24f
                       setTextColor(Color.parseColor("#0F172A"))
-                      setPadding(0, 0, 0, 8)
                   }
 
-                  val subtitle = TextView(this).apply {
-                      text = "Corrige seu texto e já copia o resultado final, além de responder contas e perguntas conhecidas."
-                      textSize = 14f
-                      setTextColor(Color.parseColor("#475569"))
-                      setPadding(0, 0, 0, 24)
-                  }
-
-                  val tabCorrector = Button(this).apply {
-                      text = "1. Corretor de Texto"
-                      setBackgroundColor(Color.parseColor("#0F766E"))
-                      setTextColor(Color.WHITE)
-                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                          rightMargin = 8
-                      }
-                  }
-
-                  val tabAsk = Button(this).apply {
-                      text = "2. Contas e Perguntas"
-                      setBackgroundColor(Color.parseColor("#CBD5E1"))
-                      setTextColor(Color.parseColor("#0F172A"))
-                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                          leftMargin = 8
-                      }
-                  }
-
-                  val tabBar = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      setPadding(0, 0, 0, 24)
-                      addView(tabCorrector)
-                      addView(tabAsk)
-                  }
-
-                  // --- MODO 1: CORRETOR DE TEXTO ---
-                  val correctorBox = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                  }
-
-                  val inputText = EditText(this).apply {
-                      hint = "Escreva ou cole aqui o texto para corrigir..."
-                      minLines = 4
-                      maxLines = 8
-                      setBackgroundColor(Color.WHITE)
-                      setTextColor(Color.parseColor("#0F172A"))
-                      setPadding(24, 24, 24, 24)
-                  }
-
-                  val fixAndCopyBtn = Button(this).apply {
-                      text = "Corrigir e copiar texto"
-                      setBackgroundColor(Color.parseColor("#0F766E"))
-                      setTextColor(Color.WHITE)
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      ).apply { topMargin = 16 }
-                  }
-
-                  val correctedLabel = TextView(this).apply {
-                      text = "Texto corrigido (copiado automaticamente):"
-                      textSize = 14f
-                      setTextColor(Color.parseColor("#0F766E"))
-                      setPadding(0, 24, 0, 8)
-                  }
-
-                  val correctedOutput = EditText(this).apply {
-                      hint = "O texto corrigido aparecerá aqui..."
-                      minLines = 3
-                      setBackgroundColor(Color.parseColor("#ECFDF5"))
-                      setTextColor(Color.parseColor("#064E3B"))
-                      setPadding(24, 24, 24, 24)
-                  }
-
-                  val copyAgainBtn = Button(this).apply {
-                      text = "Copiar novamente"
-                      setBackgroundColor(Color.parseColor("#1E293B"))
-                      setTextColor(Color.WHITE)
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      ).apply { topMargin = 12 }
-                  }
-
-                  val detailsOutput = TextView(this).apply {
-                      text = "Detalhes da correção aparecerão aqui."
-                      textSize = 14f
-                      setBackgroundColor(Color.WHITE)
+                  val desc = TextView(this).apply {
+                      text = "1) Ative 'Corretor & Responde' em Acessibilidade para mostrar o botão flutuante ✦ por cima de qualquer app ou jogo.\n" +
+                          "2) Arraste o botão ✦ para onde quiser sem atrapalhar a tela.\n" +
+                          "3) Toque em ✦ para abrir o menu rápido: corrija e já copie seu texto, leia textos visíveis na tela para corrigir os dos outros ou faça perguntas e cálculos."
+                      textSize = 15f
                       setTextColor(Color.parseColor("#334155"))
-                      setPadding(24, 24, 24, 24)
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      ).apply { topMargin = 16 }
+                      setPadding(0, 20, 0, 28)
                   }
 
-                  fixAndCopyBtn.setOnClickListener {
-                      val res = TextCorrector.correct(inputText.text.toString())
-                      correctedOutput.setText(res.correctedText)
-                      detailsOutput.text = res.details
-                      if (res.correctedText.isNotEmpty()) {
-                          copyToClipboard("Texto corrigido", res.correctedText)
-                          Toast.makeText(this, "Texto corrigido e copiado!", Toast.LENGTH_SHORT).show()
-                      } else {
-                          Toast.makeText(this, "Digite um texto primeiro", Toast.LENGTH_SHORT).show()
-                      }
-                  }
-
-                  copyAgainBtn.setOnClickListener {
-                      val current = correctedOutput.text.toString()
-                      if (current.isNotBlank()) {
-                          copyToClipboard("Texto corrigido", current)
-                          Toast.makeText(this, "Copiado para a área de transferência!", Toast.LENGTH_SHORT).show()
-                      }
-                  }
-
-                  correctorBox.addView(inputText)
-                  correctorBox.addView(fixAndCopyBtn)
-                  correctorBox.addView(correctedLabel)
-                  correctorBox.addView(correctedOutput)
-                  correctorBox.addView(copyAgainBtn)
-                  correctorBox.addView(detailsOutput)
-
-                  // --- MODO 2: CONTAS E PERGUNTAS ---
-                  val askBox = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      visibility = View.GONE
-                  }
-
-                  val askInput = EditText(this).apply {
-                      hint = "Ex.: 1 + 1, 15% de 200, raiz de 144, capital do brasil..."
-                      minLines = 2
-                      maxLines = 5
-                      setBackgroundColor(Color.WHITE)
-                      setTextColor(Color.parseColor("#0F172A"))
-                      setPadding(24, 24, 24, 24)
-                  }
-
-                  val askBtn = Button(this).apply {
-                      text = "Responder"
-                      setBackgroundColor(Color.parseColor("#0284C7"))
+                  val btnSettings = Button(this).apply {
+                      text = "Abrir Acessibilidade"
                       setTextColor(Color.WHITE)
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      ).apply { topMargin = 16 }
-                  }
-
-                  val askResult = TextView(this).apply {
-                      text = "A resposta aparecerá aqui."
-                      textSize = 16f
-                      setBackgroundColor(Color.WHITE)
-                      setTextColor(Color.parseColor("#0F172A"))
-                      setPadding(24, 24, 24, 24)
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      ).apply { topMargin = 20 }
-                  }
-
-                  val copyAnswerBtn = Button(this).apply {
-                      text = "Copiar resposta"
-                      setBackgroundColor(Color.parseColor("#1E293B"))
-                      setTextColor(Color.WHITE)
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      ).apply { topMargin = 12 }
-                  }
-
-                  askBtn.setOnClickListener {
-                      val ans = KnowledgeEngine.answer(askInput.text.toString())
-                      askResult.text = ans
-                  }
-
-                  copyAnswerBtn.setOnClickListener {
-                      val ans = askResult.text.toString()
-                      if (ans.isNotBlank()) {
-                          copyToClipboard("Resposta", ans)
-                          Toast.makeText(this, "Resposta copiada!", Toast.LENGTH_SHORT).show()
+                      setBackgroundColor(Color.parseColor("#0F766E"))
+                      setOnClickListener {
+                          startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
                   }
 
-                  askBox.addView(askInput)
-                  askBox.addView(askBtn)
-                  askBox.addView(askResult)
-                  askBox.addView(copyAnswerBtn)
-
-                  // Alternar abas
-                  tabCorrector.setOnClickListener {
-                      correctorBox.visibility = View.VISIBLE
-                      askBox.visibility = View.GONE
-                      tabCorrector.setBackgroundColor(Color.parseColor("#0F766E"))
-                      tabCorrector.setTextColor(Color.WHITE)
-                      tabAsk.setBackgroundColor(Color.parseColor("#CBD5E1"))
-                      tabAsk.setTextColor(Color.parseColor("#0F172A"))
-                  }
-
-                  tabAsk.setOnClickListener {
-                      correctorBox.visibility = View.GONE
-                      askBox.visibility = View.VISIBLE
-                      tabAsk.setBackgroundColor(Color.parseColor("#0284C7"))
-                      tabAsk.setTextColor(Color.WHITE)
-                      tabCorrector.setBackgroundColor(Color.parseColor("#CBD5E1"))
-                      tabCorrector.setTextColor(Color.parseColor("#0F172A"))
-                  }
-
-                  container.addView(title)
-                  container.addView(subtitle)
-                  container.addView(tabBar)
-                  container.addView(correctorBox)
-                  container.addView(askBox)
-
-                  root.addView(container)
-                  setContentView(root)
-              }
-
-              private fun copyToClipboard(label: String, text: String) {
-                  val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                  val clip = ClipData.newPlainText(label, text)
-                  clipboard.setPrimaryClip(clip)
+                  box.addView(title)
+                  box.addView(desc)
+                  box.addView(btnSettings)
+                  scroll.addView(box)
+                  setContentView(scroll)
               }
           }
-          EOF_7
+          EOF_10
       - name: Icone personalizado
         run: |
           for f in icone.png icone.jpg icone.jpeg; do
