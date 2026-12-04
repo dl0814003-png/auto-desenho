@@ -48,7 +48,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 34
                   versionCode = 1
-                  versionName = "2.1"
+                  versionName = "5.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -61,6 +61,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'EOF_3'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
               <application
                   android:icon="@drawable/ic_launcher"
                   android:label="Corretor &amp; Responde"
@@ -104,7 +105,7 @@ jobs:
           mkdir -p app/src/main/res/values
           cat > app/src/main/res/values/strings.xml <<'EOF_5'
           <resources>
-              <string name="desc">Permite corrigir textos com cópia automática, ler textos visíveis na tela e responder perguntas em segundo plano.</string>
+              <string name="desc">Ajuda por voz e botões no Clash Royale em segundo plano, corrige textos copiando automático e responde contas ou perguntas.</string>
           </resources>
           EOF_5
           mkdir -p app/src/main/res/drawable
@@ -127,130 +128,207 @@ jobs:
           </vector>
           EOF_6
           mkdir -p app/src/main/java/com/corretorresponde
-          cat > app/src/main/java/com/corretorresponde/TextCorrector.kt <<'EOF_7'
+          cat > app/src/main/java/com/corretorresponde/ClashRoyalAdvisor.kt <<'EOF_7'
+          package com.corretorresponde
+
+          import java.text.Normalizer
+          import java.util.Locale
+
+          data class CounterAdvice(
+              val enemyCard: String,
+              val counterCards: String,
+              val defenseTip: String,
+              val counterAttackTip: String
+          )
+
+          object ClashRoyalAdvisor {
+
+              private val counters: List<CounterAdvice> = listOf(
+                  CounterAdvice(
+                      enemyCard = "Evolução de Esqueletos",
+                      counterCards = "Flechas, O Tronco, Zap/Choque, Espírito de Gelo ou Valquíria",
+                      defenseTip = "Mate antes de multiplicarem! Se deixarem bater, eles criam mais esqueletos e viram bola de neve na torre.",
+                      counterAttackTip = "Feitiço leve limpa rápido com vantagem de elixir; depois já puxa pressão na frente."
+                  ),
+                  CounterAdvice(
+                      enemyCard = "Evolução de Cavaleiro",
+                      counterCards = "Mini P.E.K.K.A., P.E.K.K.A., Torre Inferno, Bárbaros ou Exército de Esqueletos",
+                      defenseTip = "Na evolução ele reduz dano enquanto anda — não gaste feitiço fraco tentando derreter ele; use dano alto ou enxame.",
+                      counterAttackTip = "Se a tropa de defesa sobrar com vida, mande na outra rota ou coloque uma carta rápida na frente."
+                  ),
+                  CounterAdvice(
+                      enemyCard = "Evolução de Morcegos",
+                      counterCards = "Flechas, Zap/Choque, Espírito de Gelo, Mosqueteira ou Mago",
+                      defenseTip = "Eles curam vida ao bater! Limpe logo de uma vez para não deixarem o tanque ou a torre segurando mais tempo.",
+                      counterAttackTip = "Assim que limpar o céu, avance com sua tropa de ataque."
+                  ),
+                  CounterAdvice(
+                      enemyCard = "Evolução de Recrutas Reais",
+                      counterCards = "Valquíria, Bombardeiro, Dragão Infernal, Canhão ou Torre Tesla",
+                      defenseTip = "Eles ganham investida com escudo quando correm; posicione defesa central ou área para quebrar a linha.",
+                      counterAttackTip = "Como cobrem as duas rotas, escolha o lado com menos pressão para encaixar contra-ataque."
+                  ),
+                  CounterAdvice(
+                      enemyCard = "Balão (Normal / Evo)",
+                      counterCards = "Mosqueteira, Megasservo, Servos, Torre Tesla, Torre Inferno ou Tornado",
+                      defenseTip = "Derrube antes de chegar na torre; lembre que a bomba ao cair ainda dá dano em tropas fracas e na evolução o impacto/dano é ainda mais punitivo se encostar.",
+                      counterAttackTip = "Com sua tropa antiaérea viva, coloque Corredor ou carta rápida na frente para atacar."
+                  ),
+                  CounterAdvice(
+                      enemyCard = "Exército de Esqueletos",
+                      counterCards = "Flechas, O Tronco, Zap/Choque, Espírito de Gelo ou Valquíria",
+                      defenseTip = "Jogue feitiço em área ou tropa de respingo antes que cerquem sua tropa principal.",
+                      counterAttackTip = "Se tiver tropa viva (Corredor, Príncipe, Mini P.E.K.K.A.), já empurre logo em seguida."
+                  ),
+                  CounterAdvice(
+                      enemyCard = "Corredor",
+                      counterCards = "Canhão, Lápide, Torre Tesla, Mini P.E.K.K.A., P.E.K.K.A. ou Bárbaros",
+                      defenseTip = "Puxe no meio da arena com construção para ele andar mais e levar tiro das duas torres.",
+                      counterAttackTip = "A tropa que sobrou da defesa vira contra-ataque barato; leve feitiço pronto se ele jogar enxame."
+                  ),
+                  CounterAdvice(
+                      enemyCard = "Megacavaleiro (Normal / Evo)",
+                      counterCards = "P.E.K.K.A., Mini P.E.K.K.A., Cavaleiro, Valquíria ou Torre Inferno",
+                      defenseTip = "Evite jogar várias tropas leves juntas no mesmo ponto por causa do dano em área e do pulo.",
+                      counterAttackTip = "Se sobrar Mini P.E.K.K.A. ou Cavaleiro com boa vida, puxe contra-ataque ou pressione o outro lado."
+                  ),
+                  CounterAdvice(
+                      enemyCard = "P.E.K.K.A.",
+                      counterCards = "Exército de Esqueletos, Guardas, Morcegos, Horda de Servos ou Lápide",
+                      defenseTip = "Puxe e distraia com tropas baratas ou construção para impedir que encoste na torre.",
+                      counterAttackTip = "P.E.K.K.A. custa 7 de elixir: quando ele gastar isso, pressione rápido na outra rota."
+                  ),
+                  CounterAdvice(
+                      enemyCard = "Mago Elétrico",
+                      counterCards = "Mini P.E.K.K.A., Cavaleiro, Valquíria, Bola de Fogo ou P.E.K.K.A.",
+                      defenseTip = "Ele dá stun/reseta ataque — não confie só em Torre Inferno sem resetar ou distrair; jogue tropa corpo a corpo em cima dele.",
+                      counterAttackTip = "Assim que derrubar o Mago Elétrico, avance com sua tropa de ataque."
+                  ),
+                  CounterAdvice(
+                      enemyCard = "Bruxa (Normal / Evo)",
+                      counterCards = "Valquíria, Bola de Fogo + Zap/Tronco, Mini P.E.K.K.A. ou Bola de Fogo",
+                      defenseTip = "Elimine a Bruxa direto ou use dano em área para limpar os esqueletos junto com ela.",
+                      counterAttackTip = "Sem a Bruxa viva, aproveite a janela para avançar no contra-ataque."
+                  ),
+                  CounterAdvice(
+                      enemyCard = "Gigante Real (Normal / Evo)",
+                      counterCards = "Mini P.E.K.K.A., P.E.K.K.A., Torre Inferno, Bárbaros ou Caçador",
+                      defenseTip = "Segure o Gigante Real rápido e já fique atento ao suporte que o inimigo jogar atrás dele.",
+                      counterAttackTip = "Quando ele gastar elixir pesado no Gigante Real + suporte, empurre a outra rota."
+                  )
+              )
+
+              val quickCards: List<String> = counters.map { it.enemyCard }
+
+              fun advise(query: String): String {
+                  val norm = normalize(query)
+                  if (norm.isBlank()) {
+                      return "Fale no microfone (ex.: 'ele tacou corredor' ou 'PEKKA com mago elétrico atrás') ou toque numa carta abaixo."
+                  }
+
+                  val hasPekka = norm.contains("pekka") || norm.contains("peka")
+                  val hasElectroWiz = norm.contains("mago eletrico") || norm.contains("eletrico") || norm.contains("wiz")
+                  if (hasPekka && hasElectroWiz) {
+                      return "Combo detectado: P.E.K.K.A. + Mago Elétrico\n" +
+                          "Taque: Mini P.E.K.K.A. ou Valquíria em cima do Mago Elétrico + Enxame/Construção para segurar o P.E.K.K.A.\n" +
+                          "Defesa: Mate o Mago Elétrico primeiro (ele reseta ataque/Torre Inferno e mata enxame leve) e puxe o P.E.K.K.A. com construção ou esqueletos.\n" +
+                          "Para atacar: Como esse combo gasta muito elixir (7 + 4 = 11), pressione a outra rota assim que limpar."
+                  }
+
+                  val matchedItems = counters.filter { item ->
+                      val nCard = normalize(item.enemyCard)
+                      val mainWords = nCard
+                          .replace("normal", "")
+                          .replace("evo", "")
+                          .replace("evolucao", "")
+                          .replace("de", "")
+                          .split(" ", "/")
+                          .map { it.trim() }
+                          .filter { it.length >= 4 }
+                      norm.contains(nCard) || mainWords.any { w -> norm.contains(w) }
+                  }
+
+                  if (matchedItems.size >= 2) {
+                      val first = matchedItems[0]
+                      val second = matchedItems[1]
+                      return "Combo detectado: ${first.enemyCard} + ${second.enemyCard}\n" +
+                          "1) Contra ${first.enemyCard}: ${first.counterCards} (${first.defenseTip})\n" +
+                          "2) Contra ${second.enemyCard}: ${second.counterCards} (${second.defenseTip})\n" +
+                          "Para atacar: ${first.counterAttackTip}"
+                  }
+
+                  val match = matchedItems.firstOrNull()
+                  if (match != null) {
+                      return "Inimigo: ${match.enemyCard}\n" +
+                          "Taque: ${match.counterCards}\n" +
+                          "Defesa: ${match.defenseTip}\n" +
+                          "Para atacar: ${match.counterAttackTip}"
+                  }
+
+                  return "Ouvi: \"$query\"\nNão reconheci essa carta/combo na lista. Tente falar o nome da carta ou evolução (ex.: 'corredor', 'balão evoluído', 'exército de esqueletos') ou toque num botão abaixo."
+              }
+
+              private fun normalize(s: String): String {
+                  val dec = Normalizer.normalize(s.lowercase(Locale("pt", "BR")), Normalizer.Form.NFD)
+                  return dec
+                      .replace(Regex("[\\p{InCombiningDiacriticalMarks}]"), "")
+                      .replace(Regex("[^a-z0-9 ]"), " ")
+                      .replace(Regex("\\s+"), " ")
+                      .trim()
+              }
+          }
+          EOF_7
+          cat > app/src/main/java/com/corretorresponde/TextCorrector.kt <<'EOF_8'
           package com.corretorresponde
 
           import java.util.Locale
 
           data class CorrectionResult(
               val correctedText: String,
-              val details: String,
-              val changeCount: Int
+              val details: String
           )
 
           object TextCorrector {
 
               private val wordFixes: List<Pair<Regex, Pair<String, String>>> = listOf(
-                  Regex("\\bbom dia\\b", RegexOption.IGNORE_CASE) to ("Bom dia" to "Saudação formatada corretamente ('Bom dia')."),
-                  Regex("\\bboa tarde\\b", RegexOption.IGNORE_CASE) to ("Boa tarde" to "Saudação formatada corretamente ('Boa tarde')."),
-                  Regex("\\bboa noite\\b", RegexOption.IGNORE_CASE) to ("Boa noite" to "Saudação formatada corretamente ('Boa noite')."),
-                  Regex("\\bobrigado\\b", RegexOption.IGNORE_CASE) to ("obrigado" to "Grafia verificada em 'obrigado'."),
-                  Regex("\\bobrigada\\b", RegexOption.IGNORE_CASE) to ("obrigada" to "Grafia verificada em 'obrigada'."),
-                  Regex("\\bcom licenca\\b", RegexOption.IGNORE_CASE) to ("com licença" to "Cedilha em 'licença'."),
-                  Regex("\\bpor favor\\b", RegexOption.IGNORE_CASE) to ("por favor" to "Grafia separada correta em 'por favor'."),
-                  Regex("\\bporfavor\\b", RegexOption.IGNORE_CASE) to ("por favor" to "Separado corretamente em 'por favor'."),
-                  Regex("\\bde repente\\b", RegexOption.IGNORE_CASE) to ("de repente" to "Grafia separada correta em 'de repente'."),
-                  Regex("\\bderepente\\b", RegexOption.IGNORE_CASE) to ("de repente" to "Separado corretamente em 'de repente'."),
-                  Regex("\\ba gente\\b", RegexOption.IGNORE_CASE) to ("a gente" to "Grafia separada correta em 'a gente'."),
-                  Regex("\\bagente\\b", RegexOption.IGNORE_CASE) to ("a gente" to "Separado corretamente em 'a gente' para indicar nós."),
-                  Regex("\\bvoce\\b", RegexOption.IGNORE_CASE) to ("você" to "Acento circunflexo em 'você'."),
-                  Regex("\\bvoces\\b", RegexOption.IGNORE_CASE) to ("vocês" to "Acento circunflexo em 'vocês'."),
-                  Regex("\\btambem\\b", RegexOption.IGNORE_CASE) to ("também" to "Acento agudo em 'também'."),
-                  Regex("\\btamem\\b", RegexOption.IGNORE_CASE) to ("também" to "Correção ortográfica de 'também'."),
-                  Regex("\\bja\\b", RegexOption.IGNORE_CASE) to ("já" to "Acento agudo em 'já'."),
-                  Regex("\\bso\\b", RegexOption.IGNORE_CASE) to ("só" to "Acento agudo em 'só'."),
-                  Regex("\\bate\\b", RegexOption.IGNORE_CASE) to ("até" to "Acento agudo em 'até'."),
-                  Regex("\\bnos\\b", RegexOption.IGNORE_CASE) to ("nós" to "Acento agudo em 'nós'."),
-                  Regex("\\bnois\\b", RegexOption.IGNORE_CASE) to ("nós" to "Acento agudo em 'nós'."),
-                  Regex("\\bmae\\b", RegexOption.IGNORE_CASE) to ("mãe" to "Til em 'mãe'."),
-                  Regex("\\bmaes\\b", RegexOption.IGNORE_CASE) to ("mães" to "Til em 'mães'."),
-                  Regex("\\bpao\\b", RegexOption.IGNORE_CASE) to ("pão" to "Til em 'pão'."),
-                  Regex("\\bpaes\\b", RegexOption.IGNORE_CASE) to ("pães" to "Til em 'pães'."),
+                  Regex("\\bbom dia\\b", RegexOption.IGNORE_CASE) to ("Bom dia" to "Saudação formatada ('Bom dia')."),
+                  Regex("\\bboa tarde\\b", RegexOption.IGNORE_CASE) to ("Boa tarde" to "Saudação formatada ('Boa tarde')."),
+                  Regex("\\bboa noite\\b", RegexOption.IGNORE_CASE) to ("Boa noite" to "Saudação formatada ('Boa noite')."),
+                  Regex("\\bvoce\\b", RegexOption.IGNORE_CASE) to ("você" to "Acento em 'você'."),
+                  Regex("\\bvoces\\b", RegexOption.IGNORE_CASE) to ("vocês" to "Acento em 'vocês'."),
+                  Regex("\\btambem\\b", RegexOption.IGNORE_CASE) to ("também" to "Acento em 'também'."),
                   Regex("\\bnao\\b", RegexOption.IGNORE_CASE) to ("não" to "Til em 'não'."),
                   Regex("\\bentao\\b", RegexOption.IGNORE_CASE) to ("então" to "Til em 'então'."),
+                  Regex("\\bja\\b", RegexOption.IGNORE_CASE) to ("já" to "Acento em 'já'."),
+                  Regex("\\bso\\b", RegexOption.IGNORE_CASE) to ("só" to "Acento em 'só'."),
+                  Regex("\\bate\\b", RegexOption.IGNORE_CASE) to ("até" to "Acento em 'até'."),
+                  Regex("\\bnos\\b", RegexOption.IGNORE_CASE) to ("nós" to "Acento em 'nós'."),
+                  Regex("\\bnois\\b", RegexOption.IGNORE_CASE) to ("nós" to "Acento em 'nós'."),
+                  Regex("\\bmae\\b", RegexOption.IGNORE_CASE) to ("mãe" to "Til em 'mãe'."),
+                  Regex("\\bpao\\b", RegexOption.IGNORE_CASE) to ("pão" to "Til em 'pão'."),
                   Regex("\\bcoracao\\b", RegexOption.IGNORE_CASE) to ("coração" to "Cedilha e til em 'coração'."),
-                  Regex("\\bcomecar\\b", RegexOption.IGNORE_CASE) to ("começar" to "Cedilha em 'começar'."),
-                  Regex("\\bcomecou\\b", RegexOption.IGNORE_CASE) to ("começou" to "Cedilha em 'começou'."),
-                  Regex("\\balmoco\\b", RegexOption.IGNORE_CASE) to ("almoço" to "Cedilha em 'almoço'."),
-                  Regex("\\bcabeca\\b", RegexOption.IGNORE_CASE) to ("cabeça" to "Cedilha em 'cabeça'."),
-                  Regex("\\bforca\\b", RegexOption.IGNORE_CASE) to ("força" to "Cedilha em 'força'."),
-                  Regex("\\bgraca\\b", RegexOption.IGNORE_CASE) to ("graça" to "Cedilha em 'graça'."),
-                  Regex("\\bpossivel\\b", RegexOption.IGNORE_CASE) to ("possível" to "Acento agudo em 'possível'."),
-                  Regex("\\bfacil\\b", RegexOption.IGNORE_CASE) to ("fácil" to "Acento agudo em 'fácil'."),
-                  Regex("\\bdificil\\b", RegexOption.IGNORE_CASE) to ("difícil" to "Acento agudo em 'difícil'."),
-                  Regex("\\butil\\b", RegexOption.IGNORE_CASE) to ("útil" to "Acento agudo em 'útil'."),
-                  Regex("\\bproximo\\b", RegexOption.IGNORE_CASE) to ("próximo" to "Acento agudo em 'próximo'."),
-                  Regex("\\bproxima\\b", RegexOption.IGNORE_CASE) to ("próxima" to "Acento agudo em 'próxima'."),
-                  Regex("\\bultima\\b", RegexOption.IGNORE_CASE) to ("última" to "Acento agudo em 'última'."),
-                  Regex("\\bultimo\\b", RegexOption.IGNORE_CASE) to ("último" to "Acento agudo em 'último'."),
-                  Regex("\\bpublico\\b", RegexOption.IGNORE_CASE) to ("público" to "Acento agudo em 'público'."),
-                  Regex("\\bnumero\\b", RegexOption.IGNORE_CASE) to ("número" to "Acento agudo em 'número'."),
-                  Regex("\\bmusica\\b", RegexOption.IGNORE_CASE) to ("música" to "Acento agudo em 'música'."),
-                  Regex("\\bduvida\\b", RegexOption.IGNORE_CASE) to ("dúvida" to "Acento agudo em 'dúvida'."),
-                  Regex("\\bhistoria\\b", RegexOption.IGNORE_CASE) to ("história" to "Acento agudo em 'história'."),
-                  Regex("\\bmemoria\\b", RegexOption.IGNORE_CASE) to ("memória" to "Acento agudo em 'memória'."),
-                  Regex("\\bsaude\\b", RegexOption.IGNORE_CASE) to ("saúde" to "Acento agudo em 'saúde'."),
-                  Regex("\\bbau\\b", RegexOption.IGNORE_CASE) to ("baú" to "Acento agudo em 'baú'."),
-                  Regex("\\bai\\b", RegexOption.IGNORE_CASE) to ("aí" to "Acento agudo em 'aí'."),
-                  Regex("\\baqui\\b", RegexOption.IGNORE_CASE) to ("aqui" to "Grafia padrão de 'aqui'."),
-                  Regex("\\bninguem\\b", RegexOption.IGNORE_CASE) to ("ninguém" to "Acento agudo em 'ninguém'."),
-                  Regex("\\balguem\\b", RegexOption.IGNORE_CASE) to ("alguém" to "Acento agudo em 'alguém'."),
-                  Regex("\\bparabens\\b", RegexOption.IGNORE_CASE) to ("parabéns" to "Acento agudo em 'parabéns'."),
-                  Regex("\\bfiz\\b", RegexOption.IGNORE_CASE) to ("fiz" to "Grafia correta com 'z' em 'fiz'."),
-                  Regex("\\bfes\\b", RegexOption.IGNORE_CASE) to ("fez" to "Grafia correta com 'z' em 'fez'."),
-                  Regex("\\bvezes\\b", RegexOption.IGNORE_CASE) to ("vezes" to "Grafia correta com 'z' em 'vezes'."),
-                  Regex("\\bmes\\b", RegexOption.IGNORE_CASE) to ("mês" to "Acento circunflexo em 'mês'."),
-                  Regex("\\bmeses\\b", RegexOption.IGNORE_CASE) to ("meses" to "Grafia correta em 'meses'."),
-                  Regex("\\bporque\\b", RegexOption.IGNORE_CASE) to ("porque" to "Grafia verificada em 'porque'."),
-                  Regex("\\bpor que\\b", RegexOption.IGNORE_CASE) to ("por que" to "Grafia verificada em 'por que'."),
-                  Regex("\\bmt\\b", RegexOption.IGNORE_CASE) to ("muito" to "Abreviação expandida para 'muito'."),
-                  Regex("\\btd\\b", RegexOption.IGNORE_CASE) to ("tudo" to "Abreviação expandida para 'tudo'."),
-                  Regex("\\bpq\\b", RegexOption.IGNORE_CASE) to ("porque" to "Abreviação expandida para 'porque'."),
-                  Regex("\\bvc\\b", RegexOption.IGNORE_CASE) to ("você" to "Abreviação expandida para 'você'."),
-                  Regex("\\bvcs\\b", RegexOption.IGNORE_CASE) to ("vocês" to "Abreviação expandida para 'vocês'."),
-                  Regex("\\bblz\\b", RegexOption.IGNORE_CASE) to ("beleza" to "Abreviação expandida para 'beleza'."),
-                  Regex("\\bvlw\\b", RegexOption.IGNORE_CASE) to ("valeu" to "Abreviação expandida para 'valeu'."),
-                  Regex("\\bqnd\\b", RegexOption.IGNORE_CASE) to ("quando" to "Abreviação expandida para 'quando'."),
-                  Regex("\\bqm\\b", RegexOption.IGNORE_CASE) to ("quem" to "Abreviação expandida para 'quem'."),
-                  Regex("\\bmsm\\b", RegexOption.IGNORE_CASE) to ("mesmo" to "Abreviação expandida para 'mesmo'."),
-                  Regex("\\bmsma\\b", RegexOption.IGNORE_CASE) to ("mesma" to "Abreviação expandida para 'mesma'."),
-                  Regex("\\bfmz\\b", RegexOption.IGNORE_CASE) to ("firmeza" to "Abreviação expandida para 'firmeza'."),
-                  Regex("\\bflw\\b", RegexOption.IGNORE_CASE) to ("falou" to "Abreviação expandida para 'falou'."),
-                  Regex("\\bctz\\b", RegexOption.IGNORE_CASE) to ("certeza" to "Abreviação expandida para 'certeza'."),
-                  Regex("\\bsdd\\b", RegexOption.IGNORE_CASE) to ("saudade" to "Abreviação expandida para 'saudade'."),
-                  Regex("\\bsdds\\b", RegexOption.IGNORE_CASE) to ("saudades" to "Abreviação expandida para 'saudades'."),
-                  Regex("\\bpfvr\\b", RegexOption.IGNORE_CASE) to ("por favor" to "Abreviação expandida para 'por favor'."),
-                  Regex("\\bplmds\\b", RegexOption.IGNORE_CASE) to ("pelo amor de Deus" to "Abreviação expandida para 'pelo amor de Deus'.")
+                  Regex("\\bmt\\b", RegexOption.IGNORE_CASE) to ("muito" to "'mt' -> 'muito'."),
+                  Regex("\\btd\\b", RegexOption.IGNORE_CASE) to ("tudo" to "'td' -> 'tudo'."),
+                  Regex("\\bpq\\b", RegexOption.IGNORE_CASE) to ("porque" to "'pq' -> 'porque'."),
+                  Regex("\\bvc\\b", RegexOption.IGNORE_CASE) to ("você" to "'vc' -> 'você'."),
+                  Regex("\\bblz\\b", RegexOption.IGNORE_CASE) to ("beleza" to "'blz' -> 'beleza'."),
+                  Regex("\\bvlw\\b", RegexOption.IGNORE_CASE) to ("valeu" to "'vlw' -> 'valeu'."),
+                  Regex("\\bqnd\\b", RegexOption.IGNORE_CASE) to ("quando" to "'qnd' -> 'quando'."),
+                  Regex("\\bmsm\\b", RegexOption.IGNORE_CASE) to ("mesmo" to "'msm' -> 'mesmo'.")
               )
 
               fun correct(input: String): CorrectionResult {
                   val raw = input.trim()
                   if (raw.isEmpty()) {
-                      return CorrectionResult(
-                          correctedText = "",
-                          details = "Escreva ou cole um texto para corrigir.",
-                          changeCount = 0
-                      )
+                      return CorrectionResult("", "Digite ou cole um texto para corrigir.")
                   }
-
+                  var text = raw.replace(Regex("[ \\t]{2,}"), " ")
                   val notes = mutableListOf<String>()
-                  var text = raw
 
-                  val cleanSpaces = text
-                      .replace(Regex("[ \\t]{2,}"), " ")
-                      .replace(Regex("\\s+([.,!?;:])"), "$1")
-                      .replace(Regex("([.,!?;:])([A-Za-zÀ-ÿ])")) { m -> "${m.groupValues[1]} ${m.groupValues[2]}" }
-                  if (cleanSpaces != text) {
-                      text = cleanSpaces
-                      notes.add("• Espaçamento e pontuação ajustados.")
-                  }
-
-                  for ((regex, replacement) in wordFixes) {
-                      val (target, reason) = replacement
+                  for ((regex, pair) in wordFixes) {
+                      val (target, reason) = pair
                       if (regex.containsMatchIn(text)) {
-                          val updated = regex.replace(text) { match ->
-                              matchCase(match.value, target)
-                          }
+                          val updated = regex.replace(text) { m -> matchCase(m.value, target) }
                           if (updated != text) {
                               text = updated
                               notes.add("• $reason")
@@ -258,60 +336,47 @@ jobs:
                       }
                   }
 
-                  val capStart = capitalizeSentences(text)
-                  if (capStart != text) {
-                      text = capStart
-                      notes.add("• Letras maiúsculas aplicadas no início de frases.")
-                  }
-
-                  val lastChar = text.last()
-                  if (lastChar.isLetterOrDigit() && text.split(Regex("\\s+")).size >= 2) {
-                      text = "$text."
-                      notes.add("• Ponto final adicionado ao encerrar a frase.")
-                  }
-
-                  val distinctNotes = notes.distinct()
-                  val detailBuilder = StringBuilder()
-                  if (distinctNotes.isEmpty()) {
-                      detailBuilder.append("Texto já está bem escrito e sem alterações necessárias.")
-                  } else {
-                      detailBuilder.append("Alterações feitas (${distinctNotes.size}):\n")
-                      distinctNotes.forEach { detailBuilder.append(it).append('\n') }
-                  }
-
-                  return CorrectionResult(
-                      correctedText = text.trim(),
-                      details = detailBuilder.toString().trim(),
-                      changeCount = distinctNotes.size
-                  )
-              }
-
-              private fun matchCase(original: String, replacement: String): String {
-                  if (original.isEmpty()) return replacement
-                  return when {
-                      original.all { it.isUpperCase() } -> replacement.uppercase(Locale("pt", "PT"))
-                      original.first().isUpperCase() -> replacement.replaceFirstChar { it.titlecase(Locale("pt", "PT")) }
-                      else -> replacement.lowercase(Locale("pt", "PT"))
-                  }
-              }
-
-              private fun capitalizeSentences(str: String): String {
-                  val chars = str.toCharArray()
-                  var capitalizeNext = true
+                  val chars = text.toCharArray()
+                  var capNext = true
                   for (i in chars.indices) {
                       val c = chars[i]
-                      if (capitalizeNext && c.isLetter()) {
+                      if (capNext && c.isLetter()) {
                           chars[i] = c.titlecaseChar()
-                          capitalizeNext = false
+                          capNext = false
                       } else if (c == '.' || c == '!' || c == '?' || c == '\n') {
-                          capitalizeNext = true
+                          capNext = true
                       }
                   }
-                  return String(chars)
+                  val capitalized = String(chars)
+                  if (capitalized != text) {
+                      text = capitalized
+                      notes.add("• Maiúscula no início da frase.")
+                  }
+
+                  if (text.last().isLetterOrDigit() && text.split(Regex("\\s+")).size >= 2) {
+                      text = "$text."
+                      notes.add("• Ponto final adicionado.")
+                  }
+
+                  val detailText = if (notes.isEmpty()) {
+                      "Texto já estava certo."
+                  } else {
+                      notes.distinct().joinToString("\n")
+                  }
+                  return CorrectionResult(text.trim(), detailText)
+              }
+
+              private fun matchCase(orig: String, rep: String): String {
+                  if (orig.isEmpty()) return rep
+                  return when {
+                      orig.all { it.isUpperCase() } -> rep.uppercase(Locale("pt", "BR"))
+                      orig.first().isUpperCase() -> rep.replaceFirstChar { it.titlecase(Locale("pt", "BR")) }
+                      else -> rep.lowercase(Locale("pt", "BR"))
+                  }
               }
           }
-          EOF_7
-          cat > app/src/main/java/com/corretorresponde/KnowledgeEngine.kt <<'EOF_8'
+          EOF_8
+          cat > app/src/main/java/com/corretorresponde/KnowledgeEngine.kt <<'EOF_9'
           package com.corretorresponde
 
           import java.text.DecimalFormat
@@ -328,76 +393,53 @@ jobs:
 
               private val facts: List<Pair<List<String>, String>> = listOf(
                   listOf("leonardo dicaprio", "quem e leonardo dicaprio") to "Leonardo DiCaprio é um ator e produtor norte-americano premiado com o Oscar, conhecido por filmes como Titanic, A Origem, O Lobo de Wall Street e O Regresso.",
-                  listOf("quem pintou a monalisa", "quem pintou monalisa") to "A Mona Lisa foi pintada por Leonardo da Vinci.",
-                  listOf("quem escreveu dom casmurro") to "Dom Casmurro foi escrito por Machado de Assis.",
-                  listOf("quem criou o mario", "criador do mario") to "Mario foi criado por Shigeru Miyamoto na Nintendo.",
+                  listOf("quem descobriu o brasil") to "Tradicionalmente atribui-se a chegada de Pedro Álvares Cabral ao Brasil em 22 de abril de 1500, com presença anterior de povos indígenas.",
                   listOf("capital do brasil", "qual a capital do brasil") to "A capital do Brasil é Brasília.",
-                  listOf("capital de portugal", "qual a capital de portugal") to "A capital de Portugal é Lisboa.",
-                  listOf("quem descobriu o brasil", "descobrimento do brasil") to "Tradicionalmente atribui-se a chegada de Pedro Álvares Cabral ao Brasil em 22 de abril de 1500, com presença anterior de povos indígenas.",
-                  listOf("quantos estados tem o brasil", "quantos estados o brasil tem") to "O Brasil possui 26 estados e 1 Distrito Federal (27 unidades federativas).",
-                  listOf("maior estado do brasil") to "O maior estado do Brasil em área territorial é o Amazonas.",
-                  listOf("menor estado do brasil") to "O menor estado do Brasil em área territorial é Sergipe.",
-                  listOf("maior oceano", "qual o maior oceano") to "O Oceano Pacífico é o maior oceano da Terra.",
-                  listOf("maior pais do mundo") to "A Rússia é o maior país do mundo em área territorial.",
                   listOf("maior planeta", "qual o maior planeta") to "Júpiter é o maior planeta do Sistema Solar.",
-                  listOf("planeta mais proximo do sol", "qual o planeta mais proximo do sol") to "Mercúrio é o planeta mais próximo do Sol.",
-                  listOf("quantos planetas tem o sistema solar") to "O Sistema Solar tem 8 planetas principais: Mercúrio, Vênus, Terra, Marte, Júpiter, Saturno, Urano e Netuno.",
-                  listOf("agua ferve", "temperatura de ebulicao da agua") to "Ao nível do mar, a água pura ferve a 100 °C.",
-                  listOf("formula da agua", "qual a formula da agua") to "A fórmula química da água é H₂O.",
-                  listOf("velocidade da luz") to "No vácuo, a velocidade da luz é de cerca de 299.792 km/s (aproximadamente 300.000 km/s).",
-                  listOf("o que e fotossintese", "oque e fotossintese", "fotossintese") to "Fotossíntese é o processo pelo qual plantas, algas e algumas bactérias usam luz solar, água e gás carbônico para produzir energia e liberar oxigênio.",
-                  listOf("o que e gravidade", "gravidade") to "Gravidade é a força de atração entre corpos que possuem massa.",
-                  listOf("o que e um atomo", "atomo") to "O átomo é a unidade básica da matéria, formado por prótons e nêutrons no núcleo e elétrons ao redor.",
-                  listOf("quantos ossos tem o corpo humano") to "O corpo humano adulto possui, em média, 206 ossos.",
-                  listOf("maior animal do mundo", "maior animal que ja existiu") to "A baleia-azul é o maior animal conhecido que já existiu na Terra.",
-                  listOf("quantos segundos tem um dia", "quantos segundos tem 1 dia") to "Um dia tem 86.400 segundos (24h × 60min × 60s).",
-                  listOf("quantas horas tem um dia", "quantas horas tem 1 dia") to "Um dia tem 24 horas.",
-                  listOf("quantos minutos tem uma hora") to "Uma hora tem 60 minutos.",
-                  listOf("o que e inteligencia artificial", "o que e ia") to "Inteligência artificial é a área da ciência da computação voltada a sistemas capazes de executar tarefas que costumam exigir inteligência humana, como reconhecer padrões, responder perguntas e resolver problemas."
+                  listOf("agua ferve") to "Ao nível do mar, a água pura ferve a 100 °C.",
+                  listOf("formula da agua") to "A fórmula química da água é H₂O.",
+                  listOf("o que e fotossintese", "fotossintese") to "Fotossíntese é o processo pelo qual plantas produzem energia usando luz solar, água e gás carbônico, liberando oxigênio.",
+                  listOf("quantos segundos tem um dia") to "Um dia tem 86.400 segundos."
               )
 
               fun answer(query: String): String {
                   val clean = query.trim()
-                  if (clean.isEmpty()) return "Escreva uma pergunta (ex.: que dia é hoje, 1 + 1, quem é Leonardo DiCaprio)."
+                  if (clean.isEmpty()) return "Digite uma conta (ex.: 1 + 1), 'que dia é hoje' ou uma pergunta conhecida."
 
                   val norm = normalize(clean)
 
-                  if (norm.contains("que dia e hoje") || norm == "hoje" || norm.contains("data de hoje") || norm.contains("dia de hoje")) {
-                      val today = LocalDate.now()
-                      val fmt = DateTimeFormatter.ofPattern("EEEE, dd 'de' MMMM 'de' yyyy", Locale("pt", "PT"))
-                      return "Hoje é ${today.format(fmt)}."
+                  if (norm.contains("que dia e hoje") || norm == "hoje" || norm.contains("data de hoje")) {
+                      val fmt = DateTimeFormatter.ofPattern("EEEE, dd 'de' MMMM 'de' yyyy", Locale("pt", "BR"))
+                      return "Hoje é ${LocalDate.now().format(fmt)}."
                   }
 
-                  if (norm.contains("que horas sao") || norm.contains("que hora e") || norm == "horas" || norm == "hora") {
-                      val now = LocalTime.now()
-                      val fmt = DateTimeFormatter.ofPattern("HH:mm", Locale("pt", "PT"))
-                      return "Agora são ${now.format(fmt)}."
+                  if (norm.contains("que horas sao") || norm.contains("que hora e") || norm == "horas") {
+                      val fmt = DateTimeFormatter.ofPattern("HH:mm", Locale("pt", "BR"))
+                      return "Agora são ${LocalTime.now().format(fmt)}."
                   }
 
-                  val pctMatch = Regex("(\\d+(?:[.,]\\d+)?)\\s*%\\s*(?:de|do|da)\\s*(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
-                      .find(clean)
-                  if (pctMatch != null) {
-                      val pct = pctMatch.groupValues[1].replace(',', '.').toDoubleOrNull()
-                      val base = pctMatch.groupValues[2].replace(',', '.').toDoubleOrNull()
-                      if (pct != null && base != null) {
-                          return "${formatNum(pct)}% de ${formatNum(base)} é ${formatNum((pct / 100.0) * base)}."
+                  val pct = Regex("(\\d+(?:[.,]\\d+)?)\\s*%\\s*(?:de|do|da)\\s*(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE).find(clean)
+                  if (pct != null) {
+                      val p = pct.groupValues[1].replace(',', '.').toDoubleOrNull()
+                      val b = pct.groupValues[2].replace(',', '.').toDoubleOrNull()
+                      if (p != null && b != null) {
+                          return "${fmtNum(p)}% de ${fmtNum(b)} = ${fmtNum((p / 100.0) * b)}"
                       }
                   }
 
-                  val sqrtMatch = Regex("raiz(?:\\s+quadrada)?\\s+(?:de\\s+)?(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
-                      .find(clean)
-                  if (sqrtMatch != null) {
-                      val n = sqrtMatch.groupValues[1].replace(',', '.').toDoubleOrNull()
+                  val sq = Regex("raiz(?:\\s+quadrada)?\\s+(?:de\\s+)?(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE).find(clean)
+                  if (sq != null) {
+                      val n = sq.groupValues[1].replace(',', '.').toDoubleOrNull()
                       if (n != null && n >= 0.0) {
-                          return "A raiz quadrada de ${formatNum(n)} é ${formatNum(sqrt(n))}."
+                          return "Raiz de ${fmtNum(n)} = ${fmtNum(sqrt(n))}"
                       }
                   }
 
-                  val mathExpr = extractMathExpression(clean)
-                  if (mathExpr != null) {
-                      val evaluated = evalMath(mathExpr)
-                      if (evaluated != null && !evaluated.isNaN() && !evaluated.isInfinite()) {
-                          return "Resultado de $mathExpr = ${formatNum(evaluated)}"
+                  val expr = extractMath(clean)
+                  if (expr != null) {
+                      val valRes = evalMath(expr)
+                      if (valRes != null && !valRes.isNaN() && !valRes.isInfinite()) {
+                          return "$expr = ${fmtNum(valRes)}"
                       }
                   }
 
@@ -407,29 +449,25 @@ jobs:
                       }
                   }
 
-                  return "Não encontrei essa pergunta na base local deste aplicativo offline. Experimente perguntar a data de hoje, fazer cálculos (ex.: 1 + 1) ou perguntar sobre figuras, ciências, geografia ou história."
+                  return "Não achei na base offline. Tente contas (ex.: 1 + 1), 'que dia é hoje' ou perguntas como 'quem é Leonardo DiCaprio'."
               }
 
               private fun normalize(s: String): String {
-                  val decomposed = Normalizer.normalize(s.lowercase(Locale("pt", "PT")), Normalizer.Form.NFD)
-                  return decomposed
+                  val dec = Normalizer.normalize(s.lowercase(Locale("pt", "BR")), Normalizer.Form.NFD)
+                  return dec
                       .replace(Regex("[\\p{InCombiningDiacriticalMarks}]"), "")
                       .replace(Regex("[^a-z0-9 ]"), " ")
                       .replace(Regex("\\s+"), " ")
                       .trim()
               }
 
-              private fun formatNum(v: Double): String {
-                  if (abs(v - v.toLong()) < 1e-9) {
-                      return v.toLong().toString()
-                  }
-                  val df = DecimalFormat("#.######")
-                  return df.format(v)
+              private fun fmtNum(v: Double): String {
+                  if (abs(v - v.toLong()) < 1e-9) return v.toLong().toString()
+                  return DecimalFormat("#.######").format(v)
               }
 
-              private fun extractMathExpression(text: String): String? {
-                  val candidate = text
-                      .lowercase(Locale("pt", "PT"))
+              private fun extractMath(text: String): String? {
+                  val c = text.lowercase(Locale("pt", "BR"))
                       .replace("mais", "+")
                       .replace("menos", "-")
                       .replace("vezes", "*")
@@ -442,11 +480,8 @@ jobs:
                       .replace(Regex("[^0-9+\\-*/().^ ]"), " ")
                       .replace(Regex("\\s+"), "")
                       .trim()
-
-                  if (candidate.isEmpty()) return null
-                  val hasDigit = candidate.any { it.isDigit() }
-                  val hasOp = candidate.any { it in "+-*/^" }
-                  return if (hasDigit && hasOp) candidate else null
+                  if (c.isEmpty()) return null
+                  return if (c.any { it.isDigit() } && c.any { it in "+-*/^" }) c else null
               }
 
               private fun evalMath(expr: String): Double? {
@@ -454,30 +489,30 @@ jobs:
                       val parser = object {
                           var pos = 0
                           fun parse(): Double {
-                              val v = parseAddSub()
-                              if (pos < expr.length) throw IllegalArgumentException("Unexpected char")
+                              val v = addSub()
+                              if (pos < expr.length) throw IllegalArgumentException()
                               return v
                           }
-                          fun parseAddSub(): Double {
-                              var v = parseMulDiv()
+                          fun addSub(): Double {
+                              var v = mulDiv()
                               while (pos < expr.length) {
                                   when (expr[pos]) {
-                                      '+' -> { pos++; v += parseMulDiv() }
-                                      '-' -> { pos++; v -= parseMulDiv() }
+                                      '+' -> { pos++; v += mulDiv() }
+                                      '-' -> { pos++; v -= mulDiv() }
                                       else -> return v
                                   }
                               }
                               return v
                           }
-                          fun parseMulDiv(): Double {
-                              var v = parsePower()
+                          fun mulDiv(): Double {
+                              var v = power()
                               while (pos < expr.length) {
                                   when (expr[pos]) {
-                                      '*' -> { pos++; v *= parsePower() }
+                                      '*' -> { pos++; v *= power() }
                                       '/' -> {
                                           pos++
-                                          val d = parsePower()
-                                          if (d == 0.0) throw ArithmeticException("Division by zero")
+                                          val d = power()
+                                          if (d == 0.0) throw ArithmeticException()
                                           v /= d
                                       }
                                       else -> return v
@@ -485,31 +520,30 @@ jobs:
                               }
                               return v
                           }
-                          fun parsePower(): Double {
-                              var base = parseUnary()
+                          fun power(): Double {
+                              var b = unary()
                               if (pos < expr.length && expr[pos] == '^') {
                                   pos++
-                                  val exp = parsePower()
-                                  base = base.pow(exp)
+                                  b = b.pow(power())
                               }
-                              return base
+                              return b
                           }
-                          fun parseUnary(): Double {
-                              if (pos < expr.length && expr[pos] == '+') { pos++; return parseUnary() }
-                              if (pos < expr.length && expr[pos] == '-') { pos++; return -parseUnary() }
-                              return parsePrimary()
+                          fun unary(): Double {
+                              if (pos < expr.length && expr[pos] == '+') { pos++; return unary() }
+                              if (pos < expr.length && expr[pos] == '-') { pos++; return -unary() }
+                              return primary()
                           }
-                          fun parsePrimary(): Double {
+                          fun primary(): Double {
                               if (pos < expr.length && expr[pos] == '(') {
                                   pos++
-                                  val v = parseAddSub()
+                                  val v = addSub()
                                   if (pos < expr.length && expr[pos] == ')') pos++
                                   return v
                               }
-                              val start = pos
+                              val s = pos
                               while (pos < expr.length && (expr[pos].isDigit() || expr[pos] == '.')) pos++
-                              if (start == pos) throw IllegalArgumentException("Number expected")
-                              return expr.substring(start, pos).toDouble()
+                              if (s == pos) throw IllegalArgumentException()
+                              return expr.substring(s, pos).toDouble()
                           }
                       }
                       parser.parse()
@@ -518,31 +552,36 @@ jobs:
                   }
               }
           }
-          EOF_8
-          cat > app/src/main/java/com/corretorresponde/AssistantOverlayService.kt <<'EOF_9'
+          EOF_9
+          cat > app/src/main/java/com/corretorresponde/AssistantOverlayService.kt <<'EOF_10'
           package com.corretorresponde
 
           import android.accessibilityservice.AccessibilityService
           import android.content.ClipData
           import android.content.ClipboardManager
           import android.content.Context
+          import android.content.Intent
           import android.graphics.Color
           import android.graphics.PixelFormat
           import android.graphics.drawable.GradientDrawable
+          import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
+          import android.speech.RecognitionListener
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
           import android.view.Gravity
           import android.view.MotionEvent
           import android.view.View
           import android.view.WindowManager
           import android.view.accessibility.AccessibilityEvent
-          import android.view.accessibility.AccessibilityNodeInfo
           import android.widget.Button
           import android.widget.EditText
           import android.widget.LinearLayout
           import android.widget.ScrollView
           import android.widget.TextView
           import android.widget.Toast
+          import java.util.Locale
           import kotlin.math.abs
 
           class AssistantOverlayService : AccessibilityService() {
@@ -553,6 +592,7 @@ jobs:
               private var bubbleLp: WindowManager.LayoutParams? = null
               private var panelView: View? = null
               private var panelOpen = false
+              private var recognizer: SpeechRecognizer? = null
 
               override fun onServiceConnected() {
                   val manager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -626,6 +666,56 @@ jobs:
                   bubbleLp = lp
               }
 
+              private fun startVoiceCapture(targetInput: EditText, resultBox: TextView, micBtn: Button) {
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                      resultBox.text = "Reconhecimento de voz não disponível neste aparelho. Use os botões ou escreva."
+                      return
+                  }
+                  stopVoiceCapture()
+                  val sr = SpeechRecognizer.createSpeechRecognizer(this)
+                  recognizer = sr
+                  micBtn.text = "Ouvindo..."
+
+                  sr.setRecognitionListener(object : RecognitionListener {
+                      override fun onReadyForSpeech(params: Bundle?) {
+                          resultBox.text = "Fale agora: ex. 'ele tacou corredor' ou 'PEKKA com mago elétrico atrás'..."
+                      }
+                      override fun onBeginningOfSpeech() {}
+                      override fun onRmsChanged(rmsdB: Float) {}
+                      override fun onBufferReceived(buffer: ByteArray?) {}
+                      override fun onEndOfSpeech() {
+                          micBtn.text = "Falar (Voz)"
+                      }
+                      override fun onError(error: Int) {
+                          micBtn.text = "Falar (Voz)"
+                          resultBox.text = "Não consegui ouvir direito (código $error). Verifique a permissão de microfone do app e tente de novo."
+                      }
+                      override fun onResults(results: Bundle?) {
+                          micBtn.text = "Falar (Voz)"
+                          val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                          if (spoken.isNotBlank()) {
+                              targetInput.setText(spoken)
+                              resultBox.text = ClashRoyalAdvisor.advise(spoken)
+                          }
+                      }
+                      override fun onPartialResults(partialResults: Bundle?) {}
+                      override fun onEvent(eventType: Int, params: Bundle?) {}
+                  })
+
+                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale("pt", "BR").toLanguageTag())
+                      putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                  }
+                  sr.startListening(intent)
+              }
+
+              private fun stopVoiceCapture() {
+                  recognizer?.stopListening()
+                  recognizer?.destroy()
+                  recognizer = null
+              }
+
               private fun openPanel() {
                   val manager = wm ?: return
                   if (panelView != null) return
@@ -633,10 +723,10 @@ jobs:
                   val dm = resources.displayMetrics
                   val card = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(28, 28, 28, 28)
+                      setPadding(24, 24, 24, 24)
                       background = GradientDrawable().apply {
-                          cornerRadius = 28f
-                          setColor(Color.parseColor("#F80F172A"))
+                          cornerRadius = 24f
+                          setColor(Color.parseColor("#FA0F172A"))
                       }
                   }
 
@@ -646,8 +736,8 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "Corretor & Responde"
-                      textSize = 16f
+                      text = "Voz + Clash + Corretor"
+                      textSize = 15f
                       setTextColor(Color.WHITE)
                       layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                   }
@@ -656,108 +746,170 @@ jobs:
                       text = "✕"
                       setTextColor(Color.WHITE)
                       setBackgroundColor(Color.parseColor("#334155"))
-                      setOnClickListener { main.post { closePanel() } }
+                      setOnClickListener {
+                          stopVoiceCapture()
+                          main.post { closePanel() }
+                      }
                   }
 
                   header.addView(title)
                   header.addView(closeBtn)
 
-                  val promptInput = EditText(this).apply {
-                      hint = "Escreva texto p/ corrigir ou pergunta/conta..."
+                  val resultBox = TextView(this).apply {
+                      text = "Toque em 'Falar (Voz)' e diga o que o oponente jogou (ex.: 'ele tacou corredor' ou 'PEKKA com mago elétrico atrás')."
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#F8FAFC"))
+                      setBackgroundColor(Color.parseColor("#1E293B"))
+                      setPadding(18, 16, 18, 16)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 12 }
+                  }
+
+                  val extraInput = EditText(this).apply {
+                      hint = "Ou fale / digite carta, combo, texto ou conta..."
+                      textSize = 13f
                       setTextColor(Color.WHITE)
                       setHintTextColor(Color.parseColor("#94A3B8"))
                       setBackgroundColor(Color.parseColor("#1E293B"))
-                      setPadding(20, 18, 20, 18)
-                      minLines = 2
-                      maxLines = 4
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      ).apply { topMargin = 16 }
-                  }
-
-                  val resultBox = TextView(this).apply {
-                      text = "Pronto. Tudo o que corrigir já fica copiado."
-                      textSize = 14f
-                      setTextColor(Color.parseColor("#E2E8F0"))
-                      setBackgroundColor(Color.parseColor("#1E293B"))
-                      setPadding(20, 18, 20, 18)
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      ).apply { topMargin = 14 }
-                  }
-
-                  val btnRow1 = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      ).apply { topMargin = 14 }
-                  }
-
-                  val fixCopyBtn = Button(this).apply {
-                      text = "Corrigir e Copiar"
-                      setTextColor(Color.WHITE)
-                      setBackgroundColor(Color.parseColor("#0D9488"))
-                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                          rightMargin = 8
-                      }
-                  }
-
-                  val readScreenBtn = Button(this).apply {
-                      text = "Ler Tela (Outros)"
-                      setTextColor(Color.WHITE)
-                      setBackgroundColor(Color.parseColor("#2563EB"))
-                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                          leftMargin = 8
-                      }
-                  }
-
-                  btnRow1.addView(fixCopyBtn)
-                  btnRow1.addView(readScreenBtn)
-
-                  val askBtn = Button(this).apply {
-                      text = "Responder / Calcular"
-                      setTextColor(Color.WHITE)
-                      setBackgroundColor(Color.parseColor("#4F46E5"))
+                      setPadding(18, 14, 18, 14)
+                      minLines = 1
+                      maxLines = 3
                       layoutParams = LinearLayout.LayoutParams(
                           LinearLayout.LayoutParams.MATCH_PARENT,
                           LinearLayout.LayoutParams.WRAP_CONTENT
                       ).apply { topMargin = 10 }
                   }
 
-                  fixCopyBtn.setOnClickListener {
-                      val typed = promptInput.text.toString().trim()
-                      val sourceText = if (typed.isNotEmpty()) typed else readClipboardText()
-                      if (sourceText.isNullOrBlank()) {
-                          resultBox.text = "Escreva um texto ou copie algo antes de tocar em Corrigir."
-                          return@setOnClickListener
-                      }
-                      val res = TextCorrector.correct(sourceText)
-                      copyToClipboard("Texto corrigido", res.correctedText)
-                      resultBox.text = "COPIADO:\n${res.correctedText}\n\n${res.details}"
-                      Toast.makeText(this, "Texto corrigido e copiado!", Toast.LENGTH_SHORT).show()
+                  val micRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 8 }
                   }
 
-                  readScreenBtn.setOnClickListener {
-                      val captured = captureVisibleScreenText()
-                      if (captured.isBlank()) {
-                          resultBox.text = "Não encontrei texto legível no ecrã atual."
-                      } else {
-                          val res = TextCorrector.correct(captured)
-                          copyToClipboard("Tela corrigida", res.correctedText)
-                          resultBox.text = "TEXTO LIDO E CORRIGIDO (COPIADO):\n${res.correctedText}\n\n${res.details}"
-                          Toast.makeText(this, "Texto do ecrã corrigido e copiado!", Toast.LENGTH_SHORT).show()
+                  val micBtn = Button(this).apply {
+                      text = "Falar (Voz)"
+                      textSize = 12f
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.parseColor("#D97706"))
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          rightMargin = 6
                       }
                   }
 
-                  askBtn.setOnClickListener {
-                      val q = promptInput.text.toString().trim()
-                      val ans = KnowledgeEngine.answer(q)
-                      copyToClipboard("Resposta", ans)
-                      resultBox.text = ans
+                  val clashSayBtn = Button(this).apply {
+                      text = "Ver Jogada"
+                      textSize = 12f
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.parseColor("#1D4ED8"))
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          leftMargin = 6
+                      }
+                      setOnClickListener {
+                          resultBox.text = ClashRoyalAdvisor.advise(extraInput.text.toString())
+                      }
                   }
+
+                  micBtn.setOnClickListener {
+                      startVoiceCapture(extraInput, resultBox, micBtn)
+                  }
+
+                  micRow.addView(micBtn)
+                  micRow.addView(clashSayBtn)
+
+                  val quickLabel = TextView(this).apply {
+                      text = "Ou toque numa carta / evolução rápida:"
+                      textSize = 12f
+                      setTextColor(Color.parseColor("#94A3B8"))
+                      setPadding(0, 10, 0, 6)
+                  }
+
+                  val quickGrid = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                  }
+
+                  ClashRoyalAdvisor.quickCards.chunked(2).forEach { pair ->
+                      val row = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          layoutParams = LinearLayout.LayoutParams(
+                              LinearLayout.LayoutParams.MATCH_PARENT,
+                              LinearLayout.LayoutParams.WRAP_CONTENT
+                          ).apply { bottomMargin = 8 }
+                      }
+                      pair.forEachIndexed { idx, cardName ->
+                          val b = Button(this).apply {
+                              text = cardName
+                              textSize = 11f
+                              setTextColor(Color.WHITE)
+                              setBackgroundColor(Color.parseColor("#1E3A8A"))
+                              layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                  if (idx == 0) rightMargin = 6 else leftMargin = 6
+                              }
+                              setOnClickListener {
+                                  resultBox.text = ClashRoyalAdvisor.advise(cardName)
+                              }
+                          }
+                          row.addView(b)
+                      }
+                      quickGrid.addView(row)
+                  }
+
+                  val actionRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 8 }
+                  }
+
+                  val fixBtn = Button(this).apply {
+                      text = "Corrigir & Copiar"
+                      textSize = 12f
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.parseColor("#0D9488"))
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          rightMargin = 6
+                      }
+                      setOnClickListener {
+                          val src = extraInput.text.toString().trim().ifEmpty { readClipboardText() ?: "" }
+                          if (src.isBlank()) {
+                              resultBox.text = "Digite ou copie um texto para corrigir."
+                              return@setOnClickListener
+                          }
+                          val res = TextCorrector.correct(src)
+                          copyToClipboard("Texto corrigido", res.correctedText)
+                          resultBox.text = "COPIADO:\n${res.correctedText}\n\n${res.details}"
+                          Toast.makeText(this@AssistantOverlayService, "Corrigido e copiado!", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+
+                  val askBtn = Button(this).apply {
+                      text = "Calcular / Perguntar"
+                      textSize = 12f
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.parseColor("#4F46E5"))
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          leftMargin = 6
+                      }
+                      setOnClickListener {
+                          val q = extraInput.text.toString().trim()
+                          resultBox.text = KnowledgeEngine.answer(q)
+                      }
+                  }
+
+                  actionRow.addView(fixBtn)
+                  actionRow.addView(askBtn)
+
+                  card.addView(header)
+                  card.addView(resultBox)
+                  card.addView(extraInput)
+                  card.addView(micRow)
+                  card.addView(quickLabel)
+                  card.addView(quickGrid)
+                  card.addView(actionRow)
 
                   val scroll = ScrollView(this).apply {
                       layoutParams = LinearLayout.LayoutParams(
@@ -765,24 +917,17 @@ jobs:
                           LinearLayout.LayoutParams.WRAP_CONTENT
                       )
                   }
-
-                  card.addView(header)
-                  card.addView(promptInput)
-                  card.addView(btnRow1)
-                  card.addView(askBtn)
-                  card.addView(resultBox)
                   scroll.addView(card)
 
-                  val panelW = (dm.widthPixels * 0.90f).toInt()
                   val lp = WindowManager.LayoutParams(
-                      panelW,
-                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      (dm.widthPixels * 0.92f).toInt(),
+                      (dm.heightPixels * 0.68f).toInt(),
                       WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                       WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                       PixelFormat.TRANSLUCENT
                   ).apply {
                       gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                      y = 140
+                      y = 110
                   }
 
                   manager.addView(scroll, lp)
@@ -791,6 +936,7 @@ jobs:
               }
 
               private fun closePanel() {
+                  stopVoiceCapture()
                   val manager = wm ?: return
                   panelView?.let {
                       try { manager.removeView(it) } catch (_: Exception) {}
@@ -799,30 +945,9 @@ jobs:
                   panelOpen = false
               }
 
-              private fun captureVisibleScreenText(): String {
-                  val root = rootInActiveWindow ?: return ""
-                  val collected = linkedSetOf<String>()
-                  fun walk(node: AccessibilityNodeInfo?) {
-                      if (node == null) return
-                      val pkg = node.packageName?.toString() ?: ""
-                      if (pkg != packageName) {
-                          val txt = node.text?.toString()?.trim()
-                          if (!txt.isNullOrEmpty() && txt.length >= 2) {
-                              collected.add(txt)
-                          }
-                      }
-                      for (i in 0 until node.childCount) {
-                          walk(node.getChild(i))
-                      }
-                  }
-                  walk(root)
-                  return collected.takeLast(8).joinToString(" ")
-              }
-
               private fun readClipboardText(): String? {
                   val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                  val item = cm.primaryClip?.getItemAt(0)
-                  return item?.coerceToText(this)?.toString()
+                  return cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
               }
 
               private fun copyToClipboard(label: String, text: String) {
@@ -840,8 +965,8 @@ jobs:
                   super.onDestroy()
               }
           }
-          EOF_9
-          cat > app/src/main/java/com/corretorresponde/MainActivity.kt <<'EOF_10'
+          EOF_10
+          cat > app/src/main/java/com/corretorresponde/MainActivity.kt <<'EOF_11'
           package com.corretorresponde
 
           import android.app.Activity
@@ -873,9 +998,9 @@ jobs:
                   }
 
                   val desc = TextView(this).apply {
-                      text = "1) Ative 'Corretor & Responde' em Acessibilidade para mostrar o botão flutuante ✦ por cima de qualquer aplicação ou jogo.\n" +
-                          "2) Arraste o botão ✦ para onde quiser sem atrapalhar o ecrã.\n" +
-                          "3) Toque em ✦ para abrir o menu rápido: corrija e já copie o seu texto, leia textos visíveis no ecrã para corrigir os dos outros ou faça perguntas e cálculos."
+                      text = "1) Ative 'Corretor & Responde' em Acessibilidade para aparecer o botão flutuante ✦ por cima do Clash Royale.\n" +
+                          "2) Permita o microfone quando pedir para usar o comando de voz ('ele tacou corredor', 'PEKKA com mago elétrico atrás', 'balão evoluído').\n" +
+                          "3) Também tem atalhos rápidos de cartas/evoluções, correção de texto com cópia automática e contas/perguntas."
                       textSize = 15f
                       setTextColor(Color.parseColor("#334155"))
                       setPadding(0, 20, 0, 28)
@@ -897,7 +1022,7 @@ jobs:
                   setContentView(scroll)
               }
           }
-          EOF_10
+          EOF_11
       - name: Icone personalizado
         run: |
           for f in icone.png icone.jpg icone.jpeg; do
